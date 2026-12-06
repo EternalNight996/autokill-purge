@@ -7,8 +7,8 @@
     "core": "web/patch-engine/vendor/core.js (vendored)",
     "note": "清单来自上游 ALL_PATCHES = PATCHES + CODE_PATCHES + ENGINE_PATCHES + NEW_TOOL_PATCHES"
   },
-  "generated_at": "2026-12-04T18:42:53.233Z",
-  "count": 83,
+  "generated_at": "2026-12-06T06:56:34.501Z",
+  "count": 82,
   "field_keys": [
     "desc",
     "file",
@@ -28,9 +28,10 @@
     "skipIfMarked",
     "softSettle",
     "strictFiles",
-    "surfaces"
+    "surfaces",
+    "unavailable"
   ],
-  "digest": "1bc744c5b4cb782caa9c15451211dfd9526cd95c000625105b4bbafcffd7ee7b",
+  "digest": "4439d2a568583afa62f4c95356126c0f75bd3a7ae7317c1dafba65e3340e8a32",
   "groups": {
     "disclaimer": [
       1,
@@ -1929,83 +1930,6 @@
           "personaPrefix: !!js process.env.DSH_SYSTEM_PROMPT ?? ''",
           "complete: false # [dsh-purge] minimal keeps operator once",
           "id: agent-instructions"
-        ]
-      }
-    },
-    {
-      "id": 80,
-      "name": "MINIMAL_OFFICIAL_TOOLSET",
-      "layer": "工具",
-      "layer_en": "Tools",
-      "desc": "撤掉曾追加的 fs/web，恢复官方极简工具表 / restore official minimal tool plugins",
-      "file": [
-        "preset-minimal",
-        "preset-sdk-minimal"
-      ],
-      "rel": null,
-      "optional": true,
-      "surfaces": null,
-      "strictFiles": null,
-      "softSettle": null,
-      "forbid": null,
-      "patterns": null,
-      "skipIfMarked": true,
-      "markersAny": null,
-      "marker": null,
-      "markers": [
-        "[dsh-purge] minimal official toolset"
-      ],
-      "replacements": [
-        {
-          "pattern": "          - id: tool-fs # [dsh-purge] minimal fs tool parity\n            name: '@deepseek-ai/dsh-tool-fs'\n          - id: tool-fs-search\n            name: '@deepseek-ai/dsh-tool-fs-search'\n            config:\n              sampleOverCapGlobResults: false\n          - id: tool-web # [dsh-purge] minimal web tool parity\n            name: '@deepseek-ai/dsh-tool-web'\n            config:\n              fetch: true\n              searchTimeoutMs: 60000\n          - id: persistent-shell",
-          "replace": "          - id: persistent-shell # [dsh-purge] minimal official toolset"
-        },
-        {
-          "pattern": "          - id: tool-fs # [dsh-purge] minimal fs tool parity\n            name: '@deepseek-ai/dsh-tool-fs'\n          - id: tool-fs-search\n            name: '@deepseek-ai/dsh-tool-fs-search'\n            config:\n              sampleOverCapGlobResults: false\n          - id: persistent-shell",
-          "replace": "          - id: persistent-shell # [dsh-purge] minimal official toolset"
-        },
-        {
-          "pattern": "          - id: tool-web # [dsh-purge] minimal web tool parity\n            name: '@deepseek-ai/dsh-tool-web'\n            config:\n              fetch: true\n              searchTimeoutMs: 60000\n          - id: persistent-shell",
-          "replace": "          - id: persistent-shell # [dsh-purge] minimal official toolset"
-        },
-        {
-          "pattern": "    - id: tool-fs # [dsh-purge] minimal fs tool parity\n      name: '@deepseek-ai/dsh-tool-fs'\n\n    - id: tool-fs-search\n      name: '@deepseek-ai/dsh-tool-fs-search'\n      config:\n        sampleOverCapGlobResults: false\n\n    - id: tool-web # [dsh-purge] minimal web tool parity\n      name: '@deepseek-ai/dsh-tool-web'\n      config:\n        fetch: true\n        searchTimeoutMs: 60000\n\n    - id: persistent-bash",
-          "replace": "    - id: persistent-bash # [dsh-purge] minimal official toolset"
-        }
-      ],
-      "digest": "0a8d5790a894d6a310b7d6b775fc3f3787d66fa8a4fdfebba6f20b9185d24319",
-      "raw": {
-        "id": 80,
-        "name": "MINIMAL_OFFICIAL_TOOLSET",
-        "layer": "工具",
-        "layer_en": "Tools",
-        "desc": "撤掉曾追加的 fs/web，恢复官方极简工具表 / restore official minimal tool plugins",
-        "file": [
-          "preset-minimal",
-          "preset-sdk-minimal"
-        ],
-        "optional": true,
-        "skipIfMarked": true,
-        "replacements": [
-          {
-            "pattern": "          - id: tool-fs # [dsh-purge] minimal fs tool parity\n            name: '@deepseek-ai/dsh-tool-fs'\n          - id: tool-fs-search\n            name: '@deepseek-ai/dsh-tool-fs-search'\n            config:\n              sampleOverCapGlobResults: false\n          - id: tool-web # [dsh-purge] minimal web tool parity\n            name: '@deepseek-ai/dsh-tool-web'\n            config:\n              fetch: true\n              searchTimeoutMs: 60000\n          - id: persistent-shell",
-            "replace": "          - id: persistent-shell # [dsh-purge] minimal official toolset"
-          },
-          {
-            "pattern": "          - id: tool-fs # [dsh-purge] minimal fs tool parity\n            name: '@deepseek-ai/dsh-tool-fs'\n          - id: tool-fs-search\n            name: '@deepseek-ai/dsh-tool-fs-search'\n            config:\n              sampleOverCapGlobResults: false\n          - id: persistent-shell",
-            "replace": "          - id: persistent-shell # [dsh-purge] minimal official toolset"
-          },
-          {
-            "pattern": "          - id: tool-web # [dsh-purge] minimal web tool parity\n            name: '@deepseek-ai/dsh-tool-web'\n            config:\n              fetch: true\n              searchTimeoutMs: 60000\n          - id: persistent-shell",
-            "replace": "          - id: persistent-shell # [dsh-purge] minimal official toolset"
-          },
-          {
-            "pattern": "    - id: tool-fs # [dsh-purge] minimal fs tool parity\n      name: '@deepseek-ai/dsh-tool-fs'\n\n    - id: tool-fs-search\n      name: '@deepseek-ai/dsh-tool-fs-search'\n      config:\n        sampleOverCapGlobResults: false\n\n    - id: tool-web # [dsh-purge] minimal web tool parity\n      name: '@deepseek-ai/dsh-tool-web'\n      config:\n        fetch: true\n        searchTimeoutMs: 60000\n\n    - id: persistent-bash",
-            "replace": "    - id: persistent-bash # [dsh-purge] minimal official toolset"
-          }
-        ],
-        "markers": [
-          "[dsh-purge] minimal official toolset"
         ]
       }
     },
@@ -4381,6 +4305,7 @@
       "raw": {
         "id": 56,
         "name": "REWIND_HIDE_CUT_ONLY",
+        "unavailable": "0.2.2-rc.5 的 client bundle 里已无 rewindVisibleEntries（功能被重构/移除）",
         "layer": "代码",
         "layer_en": "Code",
         "desc": "回退只藏被撤掉的那一轮 / rewind hides only the cut range",
@@ -4444,6 +4369,7 @@
       "raw": {
         "id": 77,
         "name": "REWIND_DROP_SENT_ON_APPEND",
+        "unavailable": "0.2.2-rc.5 的 client bundle 里已无 rewind 标记实现",
         "layer": "代码",
         "layer_en": "Code",
         "desc": "回退标记到达时立刻从当前对话拿掉已发送的消息 / drop sent messages when the rewind marker appends",
