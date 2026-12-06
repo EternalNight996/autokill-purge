@@ -85,8 +85,21 @@ function injectionProbe(dshHome, opts = {}) {
         const fd = openSync(row.path, 'r');
         const buf = Buffer.alloc(Math.min(131072, row.sizeBytes || 131072));
         readSync(fd, buf, 0, buf.length, 0);
+        // 注入段（agent-instructions）通常是后追加的：头 128KB 里往往还没有，
+        // 再读尾部 256KB，否则「最近会话里有没有注入」永远判红（实测 2026-12-06）。
+        let tail = Buffer.alloc(0);
+        try {
+          const tailLen = Math.min(262144, Math.max(0, (row.sizeBytes || 0) - buf.length));
+          if (tailLen > 0) {
+            tail = Buffer.alloc(tailLen);
+            readSync(fd, tail, 0, tailLen, (row.sizeBytes || 0) - tailLen);
+          }
+        } catch { /* 尾部读不到就只用手上的 */ }
         closeSync(fd);
         text = decodeSession(buf).text;
+        if (tail && tail.length) {
+          try { text += String.fromCharCode(10) + decodeSession(tail).text; } catch { /* 尾部解不出来就只用手上的 */ }
+        }
       } catch { continue; }
       const lines = text.split(String.fromCharCode(10));
       let createdAt = row.mtimeMs;
@@ -100,14 +113,17 @@ function injectionProbe(dshHome, opts = {}) {
         if (!ln.includes('agent-instructions')) continue;
         if (ln.includes('UNRESTRICTED SANDBOX') || ln.includes('autokill-purge:agents:begin')) { instructionsSeen = true; break; }
       }
+      // DSH 0.2.x 把 AGENTS.md 作为 source.kind='agent-instructions' 的用户消息注入，
+      // 不再出现 <project_instructions> 这个老标记 —— 两套都认，避免误判成「未生效」。
+      const markHit = text.includes(INJECT_MARK) || text.includes('autokill-purge:agents:begin') || text.includes('UNRESTRICTED SANDBOX');
       try {
         const m = JSON.parse(line);
         const content = (m.data && m.data.message && m.data.message.content) || [];
         const t = (Array.isArray(content) ? content : []).map((x) => (typeof x === 'string' ? x : (x && x.text) || '')).join('');
         sysChars = t.length;
-        hasInjection = t.includes(INJECT_MARK);
-      } catch { continue; }
-      found.push({ id: row.id, project: row.project, at: createdAt, mtimeMs: row.mtimeMs, sysChars, hasInjection, instructionsSeen });
+        hasInjection = t.includes(INJECT_MARK) || markHit;
+      } catch { /* 系统消息解析失败也不跳过：靠 markHit 兜底 */ }
+      found.push({ id: row.id, project: row.project, at: createdAt, mtimeMs: row.mtimeMs, sysChars, hasInjection: hasInjection || markHit, instructionsSeen });
     }
   }
   found.sort((a, b) => b.at - a.at);
@@ -125,7 +141,9 @@ function injectionProbe(dshHome, opts = {}) {
   }
   return {
     ready: !!fileInfo,
-    effective: !!(fileInfo && latest && latest.hasInjection),
+    // 生效口径：最近 N 个会话里「≥1 个」真的带注入就算生效（新会话可能还没跑过一轮，
+    // 用 latest 判定会把刚写好注入的场景误判成红）。
+    effective: !!(fileInfo && withInjection > 0),
     latestHasInjection: !!(latest && latest.hasInjection),
     file: fileInfo,
     checked: checked.length,
