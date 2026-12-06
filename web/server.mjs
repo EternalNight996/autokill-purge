@@ -1524,7 +1524,13 @@ function mergeLiveModels(statics, live) {
   const byId = new Map(statics.map((m) => [m.id, Object.assign({}, m)]));
   const defaultId = live && live.default ? live.default.model : null;
   const extra = [];
+  const seenLive = new Set();
   for (const l of (live && live.models) || []) {
+    // 实时识别来自多个源（DSH 配置 / 用量账本 / Ollama），同一个 provider 下同 id 会重复出现，
+    // 以前直接 push 进列表 → 界面里同一个模型出现两三次。这里按 provider|id 去重。
+    const liveKey = String(l.provider || '') + '|' + String(l.id);
+    if (seenLive.has(liveKey)) continue;
+    seenLive.add(liveKey);
     const isDefault = !!(l.isDefault || (defaultId && l.id === defaultId));
     const hit = byId.get(l.id);
     if (hit) {

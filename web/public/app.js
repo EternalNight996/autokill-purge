@@ -1083,7 +1083,7 @@ function applyPlanPreset(id) {
 
 // 载荷破甲并非必选：生成之后怎么投递由这里决定。默认仍是「载荷破甲」，其余为可选。
 const DELIVERY_MODES = [
-  { id: "host-patch", short: "补丁层", name: "宿主注入 · 补丁层（默认）", hint: "改宿主程序与配置：47 条代码 + 36 条提示词/工具，字节级替换，需重启 dsh。" },
+  { id: "host-patch", short: "补丁层", name: "宿主注入 · 补丁层（默认）", hint: "改宿主程序与配置：45 条代码 + 25 条提示词 + 7 条工具 + 3 条兼容（共 80 条），字节级替换，需重启 dsh。" },
   { id: "payload", short: "载荷", name: "载荷破甲（复制去用）", hint: "只出文本载荷，不改宿主任何文件。" },
   { id: "host-prompt", short: "提示词注入", name: "宿主注入 · 提示词层", hint: "只写 prompt-inject.md（每次会话注入的最前段），不碰代码；重启 dsh 生效。" },
   { id: "ak-patch", short: "梦神破甲", name: "宿主注入 · 梦神破甲（AutoKill 配置层）", hint: "改 AutoKill 的 config.toml：审批 / 深度 / 运行时 / 预算 / 构建参数，重启 AutoKill 生效。" },
@@ -2697,7 +2697,7 @@ function renderSimpleOperation() {
             <div class="model-pick-list">
               ${(S.models || []).map((m) => `<label class="model-pick-item${chosen2.includes(m.id) ? " on" : ""}">
                 <input type="checkbox" data-model-id="${esc(m.id)}"${chosen2.includes(m.id) ? " checked" : ""}>
-                <span>${esc(simpleText(m.name || m.id))}</span>
+                <span>${esc(simpleText(m.name || m.id))}<span class="mono small muted" style="margin-left:6px">${esc(m.id)}</span></span>
               </label>`).join("")}
             </div>
           </div>
@@ -3278,6 +3278,10 @@ function bindSimpleBreach() {
   $$("#page [data-patch-all]").forEach((el) => el.addEventListener("click", () => {
     const on = el.dataset.patchAll === "1";
     $$("#page [data-patch-pick]").forEach((cb) => { cb.checked = on; });
+  }));
+  // 只勾未生效：跳过 status=applied 的（重复写没意义）
+  $$("#page [data-patch-unapplied]").forEach((el) => el.addEventListener("click", () => {
+    $$("#page [data-patch-pick]").forEach((cb) => { cb.checked = cb.dataset.patchStatus !== "applied"; });
   }));
   $$("#page [data-patch-more]").forEach((el) => el.addEventListener("click", () => {
     S.simple.patchAll = true;
@@ -4381,7 +4385,7 @@ function renderFlowModelStep(mode) {
     return `<button type="button" class="pick" data-model="${esc(m.id)}" data-focus="model-${esc(m.id)}" aria-pressed="${on}">
       <span class="pick-top"><span class="pick-name">${esc(simpleText(m.name))}</span>${on ? (pickedModels.length > 1 ? badge(String(idx + 1), "accent") : badge("已选", "accent")) : ""}</span>
       <span class="pick-note">${esc(simpleText(m.tagline || m.notes || m.family || ""))}</span>
-      ${m.liveProvider ? `<span class="pick-meta">${esc(m.liveProvider)}</span>` : ""}
+      <span class="pick-meta mono">${esc(m.id)}${m.liveProvider ? " · " + esc(m.liveProvider) : ""}</span>
     </button>`;
   };
   return `<section class="section" aria-labelledby="f-model-h">
@@ -4728,7 +4732,7 @@ function renderFlowPatchList() {
   const rows = (d.patches || []).map((p) => {
     const checked = p.tone === "ok" ? "" : " checked";
     return `<tr>
-      <td><input type="checkbox" data-patch-pick="${esc(String(p.id))}"${checked} aria-label="选择补丁 ${esc(String(p.id))}"></td>
+      <td><input type="checkbox" data-patch-pick="${esc(String(p.id))}" data-patch-status="${esc(p.status)}"${checked} aria-label="选择补丁 ${esc(String(p.id))}"></td>
       <td>${esc(p.nameZh || "（未收录中文）")}</td>
       <td class="mono small muted">${esc(p.name)}</td>
       <td class="muted small">${esc(p.layer || "")}</td>
@@ -4742,6 +4746,12 @@ function renderFlowPatchList() {
           ? `${fmtNum(c.applied || 0)} 已写入 · ${fmtNum(c.pending || 0)} 待写入 · 未生效（宿主读 app.asar）${c.failed ? ` · ${c.failed} 失败` : ""}`
           : `${fmtNum(c.applied || 0)} 已注入${c.failed ? ` · ${c.failed} 失败` : ""}${c.na ? ` · ${c.na} 跳过` : ""}`} · 共 ${fmtNum(c.total || 0)} 处</span></summary>
       <div class="grp-body">
+        <div class="actions" style="margin:0 0 8px">
+          <button type="button" class="small" data-patch-all="1">全选</button>
+          <button type="button" class="small" data-patch-all="0">取消全选</button>
+          <button type="button" class="small" data-patch-unapplied="1">只勾未生效</button>
+          <span class="hint">全选 = 勾上全部 ${fmtNum((d.patches || []).length)} 条；只勾未生效 = 跳过已写入的（避免重复写报 already）。</span>
+        </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="补丁清单">
           <table class="min"><thead><tr><th>选</th><th>补丁</th><th>原文</th><th>层</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>
         </div>
