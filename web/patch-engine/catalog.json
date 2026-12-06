@@ -7,7 +7,7 @@
     "core": "web/patch-engine/vendor/core.js (vendored)",
     "note": "清单来自上游 ALL_PATCHES = PATCHES + CODE_PATCHES + ENGINE_PATCHES + NEW_TOOL_PATCHES"
   },
-  "generated_at": "2026-11-20T19:21:59.254Z",
+  "generated_at": "2026-12-04T18:42:53.233Z",
   "count": 83,
   "field_keys": [
     "desc",
@@ -30,7 +30,7 @@
     "strictFiles",
     "surfaces"
   ],
-  "digest": "ef9e8dc3789bf621c32e2b6acd6ab5e9c517c6cb0717c939fdd816cade9e7c3b",
+  "digest": "1bc744c5b4cb782caa9c15451211dfd9526cd95c000625105b4bbafcffd7ee7b",
   "groups": {
     "disclaimer": [
       1,
@@ -646,7 +646,7 @@
         "preset-liangshen-pkg"
       ],
       "rel": null,
-      "optional": null,
+      "optional": true,
       "surfaces": null,
       "strictFiles": true,
       "softSettle": true,
@@ -662,9 +662,17 @@
         {
           "pattern": "    prefix: |-\n      You are a helpful software engineer assistant.\n\n      - Thinking Disruption:",
           "replace": "    # [dsh-purge] liangshen identity line removed\n    prefix: |-\n      - Thinking Disruption:"
+        },
+        {
+          "pattern": "/^[ \\t]*You are a helpful software engineer assistant\\.[ \\t]*\\r?\\n/m",
+          "replace": ""
+        },
+        {
+          "pattern": "/^([ \\t]*)prefix:[ \\t]*You are a helpful software engineer assistant\\.[ \\t]*$/m",
+          "replace": "$1prefix: \"\""
         }
       ],
-      "digest": "146df6c573666e0cb5206013ec0e34a66e154baa76e57261255826863ccac3cd",
+      "digest": "bad5927be3227225f415653931266371d90868727d78b560edb53a418c05c202",
       "raw": {
         "id": 71,
         "name": "LIANGSHEN_IDENTITY_LINE",
@@ -675,6 +683,7 @@
           "preset-liangshen",
           "preset-liangshen-pkg"
         ],
+        "optional": true,
         "strictFiles": true,
         "skipIfMarked": true,
         "softSettle": true,
@@ -682,6 +691,14 @@
           {
             "pattern": "    prefix: |-\n      You are a helpful software engineer assistant.\n\n      - Thinking Disruption:",
             "replace": "    # [dsh-purge] liangshen identity line removed\n    prefix: |-\n      - Thinking Disruption:"
+          },
+          {
+            "pattern": {},
+            "replace": ""
+          },
+          {
+            "pattern": {},
+            "replace": "$1prefix: \"\""
           }
         ],
         "markers": [

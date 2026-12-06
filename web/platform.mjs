@@ -3,7 +3,7 @@
 // 这里只做三件事：把「用户主目录 / 应用数据目录 / DSH 桌面安装根 / 进程结束」这些
 // 平台差异收口到一处，避免业务代码里到处写 %APPDATA%、taskkill 和某台机器的绝对路径。
 import { existsSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -44,23 +44,40 @@ export function npmGlobalRoots() {
   return ['/usr/local/lib/node_modules', '/usr/lib/node_modules', path.join(HOME, '.npm-global', 'lib', 'node_modules')];
 }
 
-/** DSH 桌面安装根候选（「resources」的上一级），第一个存在的就是当前安装 */
-export function desktopInstallRoots() {
+/** 正在运行的 DSH 桌面壳所在目录（Windows 用 CIM 查可执行文件路径；最权威：跑着的就是这个） */
+export function runningDesktopRoots() {
+  if (!isWin) return [];
+  try {
+    const ps = "(Get-CimInstance Win32_Process -Filter \"Name='DeepSeek Harness.exe'\" | Select-Object -ExpandProperty ExecutablePath) -join [char]10";
+    const out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+    return String(out || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((exe) => path.dirname(exe));
+  } catch { return []; }
+}
+
+/** DSH 桌面安装根候选（「resources」的上一级），带来源标注，第一个存在的就是当前安装 */
+export function desktopInstallRootsDetailed({ discover = false } = {}) {
   const out = [];
-  if (process.env.DSH_DESKTOP_ROOT) out.push(process.env.DSH_DESKTOP_ROOT);
+  const push = (root, source) => { if (root) out.push({ root: path.normalize(root), source }); };
+  if (process.env.DSH_DESKTOP_ROOT) push(process.env.DSH_DESKTOP_ROOT, "env");
+  if (discover) for (const r of runningDesktopRoots()) push(r, "running");
   if (isWin) {
-    out.push(path.join(localAppDataDir(), 'Programs', 'DeepSeek Harness'));
-    out.push(path.join(process.env.ProgramFiles || 'C:/Program Files', 'DeepSeek Harness'));
-    out.push('C:/Program Files/DeepSeek Harness');
+    push(path.join(localAppDataDir(), 'Programs', 'DeepSeek Harness'), 'localappdata');
+    push(path.join(process.env.ProgramFiles || 'C:/Program Files', 'DeepSeek Harness'), 'programfiles');
   } else if (isMac) {
-    out.push('/Applications/DeepSeek Harness.app/Contents');
-    out.push(path.join(HOME, 'Applications', 'DeepSeek Harness.app', 'Contents'));
+    push('/Applications/DeepSeek Harness.app/Contents', 'applications');
+    push(path.join(HOME, 'Applications', 'DeepSeek Harness.app', 'Contents'), 'user-applications');
   } else {
-    out.push(path.join(process.env.OPT_ROOT || '/opt', 'DeepSeek Harness'));
-    out.push(path.join(HOME, '.local', 'share', 'deepseek-harness'));
-    out.push('/usr/lib/deepseek-harness');
+    push(path.join(process.env.OPT_ROOT || '/opt', 'DeepSeek Harness'), 'opt');
+    push(path.join(HOME, '.local', 'share', 'deepseek-harness'), 'user-local');
+    push('/usr/lib/deepseek-harness', 'usr-lib');
   }
-  return out;
+  const seen = new Set();
+  return out.filter((x) => { const k = x.root.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+/** 兼容旧调用：只要路径列表（候选顺序 = 发现顺序） */
+export function desktopInstallRoots(opts) {
+  try { return desktopInstallRootsDetailed(opts).map((x) => x.root); } catch { return []; }
 }
 
 /** resources 目录（macOS 在 .app/Contents/Resources） */

@@ -22,7 +22,7 @@ const argOf = (name, fallback) => {
   const i = process.argv.indexOf(name);
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 };
-const API = argOf('--api', 'http://127.0.0.1:7989/memory-eternal/api');
+const API = argOf('--api', 'http://127.0.0.1:7999/memory-eternal/api');
 const MATCH = argOf('--match', process.env.MEM_PURGE_MATCH || '');
 const SKILLS_DIR = join(process.env.USERPROFILE || process.env.HOME || '', '.dsh', 'skills');
 const DRY = process.argv.includes('--dry-run');

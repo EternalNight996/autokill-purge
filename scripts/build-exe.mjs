@@ -8,6 +8,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync, rea
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
+import { prunePluginTgz } from './prune-plugin-tgz.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -29,6 +30,8 @@ mkdirSync(OUT, { recursive: true });
 mkdirSync(TMP, { recursive: true });
 
 console.log('[2/6] 复制程序文件');
+// 历史 tgz 不带进产物：`npm pack` 每打一次就在 plugin/ 落一个，*.tgz 又被 gitignore，只留当前版本
+prunePluginTgz();
 const KEEP = ['web', 'lib', 'plugin', 'break', 'gear', 'scripts', 'assets', 'package.json', 'README.md', 'README.en.md', 'CHANGELOG.md', 'SKILL.md', 'LICENSE'];
 for (const item of KEEP) {
   const src = join(ROOT, item);

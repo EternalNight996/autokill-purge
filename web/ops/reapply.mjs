@@ -26,8 +26,9 @@ const HERE_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST_MODULE = join(HERE_DIR, '..', 'host.mjs');
 const ENGINE_FILE = join(HERE_DIR, '..', 'patch-engine', 'vendor', 'core.js');
 
-const DEFAULT_RESOURCES_DIR = 'C:/Users/Administrator/AppData/Local/Programs/DeepSeek Harness/resources';
-const DEFAULT_DESKTOP_EXE = 'C:/Users/Administrator/AppData/Local/Programs/DeepSeek Harness/DeepSeek Harness.exe';
+// 不再写死某台机器的绝对路径：兜底留空（调用方据此报错，而不是静默用错路径）
+const DEFAULT_RESOURCES_DIR = '';
+const DEFAULT_DESKTOP_EXE = '';
 
 const STAMP_NAME = 'reapply-stamp.json';
 const MARKER_NAME = 'dsh-purge-reapply-asar';

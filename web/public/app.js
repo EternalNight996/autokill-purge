@@ -19,6 +19,8 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const cx = (...parts) => parts.filter(Boolean).join(" ");
 
 const TABS = ["inject", "breach", "equip", "memory", "assign", "mcp", "intel", "drill", "settings", "about"];
+// 人格功能暂时下线（卸载不干净的 BUG 修完再开）：1 = 显示人格台 + 一键注入顺带注入人格
+const PERSONA_FEATURE = false;
 const TAB_LABEL = { inject: "注入", breach: "破甲", equip: "梦神装甲", memory: "记忆", assign: "分发", mcp: "MCP", intel: "情报", drill: "演练", settings: "设置", about: "关于" };
 
 /* ------------------------------------------------------- 宿主维度（第一步：只切视图标签） */
@@ -375,6 +377,8 @@ const S = {
     detailLoading: false,
     detailError: null,
     source: "",
+    fixing: false,
+    fixNote: "",
     claim: { title: "", kind: "skill", tags: "", body: "", saving: false, error: null, ok: null },
   },
   settings: {
@@ -1538,8 +1542,12 @@ function renderSimpleStatusCard() {
   const action = rd.action && rd.action.label
     ? `<button type="button" class="ghost" data-readiness-action="${esc(rd.action.target || "#/settings")}">${esc(simpleText(rd.action.label))}</button>`
     : "";
+  // 非致命告警（例如"补丁写了但宿主还读 app.asar"）：不改变判级，只在卡片里点一句
+  const warn = (Array.isArray(rd.warnings) && rd.warnings.length && rd.warnings[0] && rd.warnings[0].text)
+    ? `<span class="s-status-detail" style="color:#e8b339">${esc(simpleText(rd.warnings[0].text))}</span>`
+    : "";
   return `<section class="s-status ${level}" aria-label="现在能不能用">
-    <div class="s-status-body"><strong>${esc(headline)}</strong>${detail ? `<span class="s-status-detail">${esc(detail)}</span>` : ""}</div>
+    <div class="s-status-body"><strong>${esc(headline)}</strong>${detail ? `<span class="s-status-detail">${esc(detail)}</span>` : ""}${warn}</div>
     ${action}
   </section>`;
 }
@@ -1842,24 +1850,57 @@ function startProgressPolling(mode) {
   if (!armorEater.cv) armorEater.start(mode);
   else armorEater.mode = mode === "uninstall" ? "uninstall" : "inject";
   const started = Date.now();
+  S.host.progressReloaded = false;
   S.host.progress = { percent: 0, step: "queued", note: "已下发，等待落地进程接手…", done: false };
+  let failures = 0;
+  const finish = (p) => {
+    const failed = !!(p && p.result && p.result.ok === false) || !!(p && p.step === "failed");
+    setTimeout(async () => {
+      try {
+        armorEater.stop();
+        S.host.progress = null;
+        S.host.progressCleared = false;
+        if (failed) {
+          toastError((p && p.result && (p.result.error || p.result.detail)) || (p && p.note) || "落地/卸载失败");
+        } else {
+          // 宿主重启完：把状态重读一遍，直接告诉用户生效了几条（无人值守的最后一环）
+          S.host.tried = false;
+          try { await loadHostStatus(true); } catch { /* 宿主可能还没完全回来 */ }
+          const st = S.host.data;
+          if (st && st.effective) {
+            const total = (st.counts && st.counts.total) || 0;
+            const eff = st.effectiveApplied != null ? st.effectiveApplied : ((st.counts && st.counts.applied) || 0);
+            toast("落地完成：生效 " + eff + "/" + total);
+          } else if (st && st.desktopSealed) {
+            toast("落地进程已结束，但宿主仍在读 app.asar —— 看破甲台提示");
+          }
+        }
+        if (S.tab === "breach") renderPage();
+      } catch { /* ignore */ }
+    }, 1600);
+  };
   const tick = async () => {
     let p = null;
-    try { const d = await request("/api/host/progress"); p = d && d.progress; } catch { /* 控制台可能正被重启 */ }
+    try {
+      const d = await request("/api/host/progress");
+      p = d && d.progress;
+      failures = 0;
+    } catch {
+      // 控制台自己可能正被重启：连续失败到一定次数就刷新页面回到可用状态
+      failures += 1;
+      if (failures >= 8 && !S.host.progressReloaded) {
+        S.host.progressReloaded = true;
+        try { location.reload(); } catch { /* ignore */ }
+        return;
+      }
+    }
     if (p) {
       S.host.progress = p;
       armorEater.set(p.percent, p.done);
       // 到 100% 就收住：播完收尾后清掉进度状态，别让页面停在 100%
       if (p.done && !S.host.progressCleared) {
         S.host.progressCleared = true;
-        setTimeout(() => {
-          try {
-            armorEater.stop();
-            S.host.progress = null;
-            S.host.progressCleared = false;
-            if (S.tab === "breach") renderPage();
-          } catch { /* ignore */ }
-        }, 1600);
+        finish(p);
       }
     }
     if (S.tab === "breach") renderPage();
@@ -1867,7 +1908,12 @@ function startProgressPolling(mode) {
     if (!(p && p.done) && !expired) S.host.progressTimer = setTimeout(tick, 500);
     else {
       S.host.progressTimer = null;
-      if (expired) armorEater.stop();
+      if (expired) {
+        armorEater.stop();
+        // 超时也别把页面留在死状态：重读一次宿主状态
+        try { await loadHostStatus(true); } catch { /* ignore */ }
+        if (S.tab === "breach") renderPage();
+      }
     }
   };
   tick();
@@ -2176,11 +2222,11 @@ function renderAkPatchList() {
 
 /** 提示词层卸载：只摘 autokill-purge 的标记块，宿主原文不动 */
 async function uninjectPrompt() {
-  // 一键卸载同时卸人格
+  // 一键卸载同时清人格：以前只清「当前宿主」那一份，切到 autokill 时 AGENTS.md 里的块会留下
   try {
-    const { host } = personaActive();
-    if (host !== "mengbot") await request("/api/persona/clear", { method: "POST", body: { host } });
-    S.persona.message = "人格已随补丁一并卸下";
+    const d = await request("/api/persona/purge", { method: "POST", body: {} });
+    S.persona.message = "人格已随补丁一并卸下（含 AGENTS.md 与注入状态）";
+    if (d && d.clearedCount) toast("人格块已清理 " + d.clearedCount + " 处");
   } catch { /* ignore */ }
   try {
     const d = await request("/api/breach/uninject-host", { method: "POST", body: { host: S.hostTarget } });
@@ -2270,7 +2316,7 @@ function renderOpsFold() {
         ? `${unBtn}<p class="hint">生成后把首张载荷写进 <code>%APPDATA%\\autokill\\prompt-inject.md</code>（带标记块、幂等；重启 AutoKill 生效）。</p>${renderSimpleResults()}`
         : `${unBtn}<p class="hint">生成后把第一张载荷写进宿主 <code>prompt-inject.md</code>（带标记块、幂等；重启 dsh 生效）。</p>${renderSimpleResults()}`);
   } else if (mode === "memory") {
-    body = `<p class="hint">生成后写入隔离库 <b>mem-purge</b>（待审，审核通过才进检索）。</p>${renderSimpleResults()}`;
+    body = `<p class="hint">生成后写入共用记忆库 <b>memory-eternal</b>（待审，审核通过才进检索）。</p>${renderSimpleResults()}`;
   } else {
     body = renderSimpleResults();
   }
@@ -3288,8 +3334,10 @@ async function simpleBuild() {
       b.variants = [];
       b.built = false;
       b.deliveryResult = await runPostBuildActions([]);
-      // 人格注入统一挂在「一键注入」上（人格台只负责选）
-      try { await personaInjectSelectedSilently(); } catch { /* 人格失败不影响补丁 */ }
+      // 人格功能暂时下线：不再在「一键注入」里顺带注入人格（要恢复把 PERSONA_FEATURE 改回 true）
+      if (PERSONA_FEATURE) {
+        try { await personaInjectSelectedSilently(); } catch { /* 人格失败不影响补丁 */ }
+      }
       return;
     }
     const data = await request("/api/breach/build", {
@@ -3963,13 +4011,62 @@ function memoryCardTime(card) {
 }
 
 /* 内嵌 memory-eternal 面板（同源代理 /embed/memory/，见 server.mjs 的 proxyMemoryUi） */
+function memoryDownPanel() {
+  const e = S.memory.statsError;
+  const busy = S.memory.fixing === true;
+  const note = S.memory.fixNote || "";
+  return `<section class="section" aria-labelledby="mem-down">
+    <div class="dialog-head"><span class="badge accent">记忆中心</span><h2 id="mem-down">记忆服务没连上</h2></div>
+    <p class="muted">${esc((e && e.message) || "本机记忆服务无响应")}</p>
+    <p class="hint">「一键安装」会按顺序找运行时：本机 chatbot 的独立运行时 → 本地 tgz → npm registry 实时下载；装完立刻启动隔离库（库名/端口见设置）。整个过程只动本机 <span class="mono">~/.dsh/autokill-purge/runtime/</span>。</p>
+    ${note ? `<p class="hint">${esc(note)}</p>` : ""}
+    <div class="actions">
+      <button class="primary" id="memFixRuntime" ${busy ? "disabled" : ""}>${busy ? "正在安装 / 启动…" : "一键安装 · 修复记忆运行时"}</button>
+      <button class="ghost" id="memRetryStats" ${busy ? "disabled" : ""}>只重试连接</button>
+    </div>
+  </section>`;
+}
+
+function bindMemoryDownPanel() {
+  const fix = $("#memFixRuntime");
+  if (fix) fix.addEventListener("click", async () => {
+    if (S.memory.fixing) return;
+    S.memory.fixing = true;
+    S.memory.fixNote = "";
+    renderPage();
+    try {
+      const r = await request("/api/memory/runtime/install", { method: "POST", body: {} });
+      S.memory.fixNote = r && r.ok
+        ? "已启动：" + (r.health ? "v" + r.health.version + " · " + r.health.vault : "OK")
+        : "启动失败：" + ((r && (r.detail || r.error)) || "未知原因");
+      S.memory.statsLoaded = false;
+      S.memory.statsError = null;
+      S.memory.fixing = false;
+      await refreshMemoryStatus();
+    } catch (err) {
+      S.memory.fixing = false;
+      S.memory.fixNote = "安装失败：" + simpleReason(err);
+      renderPage();
+    }
+  });
+  const retry = $("#memRetryStats");
+  if (retry) retry.addEventListener("click", () => {
+    S.memory.statsLoaded = false;
+    S.memory.statsError = null;
+    renderPage();
+    refreshMemoryStatus();
+  });
+}
+
 function memoryFullPage() {
   document.body.classList.add("mem-mode");
-  // 独立库标识：端口 7989 / 库名 mem-purge，避免和运营库（7999）混看
-  document.title = "记忆库 · mem-purge@" + (S.settings && S.settings.memoryBase ? (S.settings.memoryBase.match(/:(\d+)/) || [])[1] || "7989" : "7989");
-  $("#page").innerHTML = `<div class="mem-full">
-    <iframe src="/embed/memory/" title="记忆库 mem-purge" loading="eager" referrerpolicy="no-referrer"></iframe>
-  </div>`;
+  // 1.3.3 起默认共用官方库（7999 / memory-eternal）；标题按实际部署显示
+  document.title = "记忆库 · " + ((S.deploy && S.deploy.dbName) || "memory-eternal") + "@" + (S.settings && S.settings.memoryBase ? (S.settings.memoryBase.match(/:(\d+)/) || [])[1] || "7999" : "7999");
+  const down = S.memory.statsLoaded && !!S.memory.statsError;
+  $("#page").innerHTML = `<div class="mem-full">` + (down
+    ? memoryDownPanel()
+    : `<iframe src="/embed/memory/" title="记忆库 memory-eternal" loading="eager" referrerpolicy="no-referrer"></iframe>`) + `</div>`;
+  if (down) bindMemoryDownPanel();
 }
 
 function memoryEmbedBlock(open) {
@@ -4042,6 +4139,14 @@ function renderSimpleSettings() {
         ${badge("已选", "accent")}
       </div>
       <div class="s-row">
+        <div class="s-row-main"><strong>宿主升级后自动重放补丁</strong><span>官方升级 / asar 回来后，启动自检会自动重放补丁并落地。<b>auto</b> 会解包并重启宿主（当前会话会断）。</span></div>
+        <select id="sAutoReapply" class="mini" aria-label="自动重放">
+          <option value="off">关</option>
+          <option value="safe">只重放安全步骤</option>
+          <option value="auto">允许解包+落地</option>
+        </select>
+      </div>
+      <div class="s-row">
         <div class="s-row-main"><strong>想改更多参数</strong><span>技术模式会显示全部参数与文件路径，也能逐项恢复默认。</span></div>
         <button type="button" class="ghost" id="sSimpleTech">切换到技术模式</button>
       </div>
@@ -4066,6 +4171,19 @@ function renderSimpleSettings() {
 }
 
 function bindSimpleSettings() {
+  const ar = $("#sAutoReapply");
+  if (ar) {
+    ar.value = (S.state && S.state.settings && S.state.settings.autoReapply) || "off";
+    ar.addEventListener("change", () => {
+      const v = ar.value;
+      request("/api/settings", { method: "POST", body: { autoReapply: v } })
+        .then(() => {
+          if (S.state && S.state.settings) S.state.settings.autoReapply = v;
+          toast("已保存：自动重放 = " + (v === "off" ? "关" : v === "safe" ? "只重放安全步骤" : "允许解包+落地"));
+        })
+        .catch((e) => toastError(simpleReason(e)));
+    });
+  }
   const test = $("#sSimpleTest");
   if (test) test.addEventListener("click", () => simpleTestConnection());
   const tech = $("#sSimpleTech");
@@ -4379,7 +4497,16 @@ function renderFlowApplyStep() {
       </label>
       <span class="hint">点一次就执行：注入 = 写补丁 + 自动落地 + 重启；卸载 = 还原 + 清残留 + 移除插件 + 重启。</span>
     </div>
-    ${d.desktopSealed ? `<div class="alert warn" role="alert"><strong>补丁已写入，但宿主还在读 app.asar</strong><span class="hint">点「一键注入」会自动落地（结束宿主 → asar 让位 → 重新拉起），之后才真正生效。</span></div>` : ""}
+    ${d.desktopSealed ? (() => {
+      const w = d.asar || {};
+      const when = w.returnedAt ? new Date(w.returnedAt).toLocaleString("zh-CN") : "";
+      const upd = (w.pendingUpdater && w.pendingUpdater.pending)
+        ? "另外检测到 DSH 有待安装的更新包（" + String(w.pendingUpdater.file || "").split(/[\\/]/).pop() + "）：它装完还会再覆盖一次，建议先等更新完成再注入。"
+        : "";
+      return `<div class="alert warn" role="alert"><strong>补丁已写入，但宿主还在读 app.asar</strong><span class="hint">`
+        + (w.returnedAt ? "注意：asar 在 " + when + " 又回来了（宿主自动更新/修复会把原包装回去）；" : "")
+        + "点「一键注入」会自动落地（结束宿主 → asar 让位 → 重新拉起），之后才真正生效。" + upd + "</span></div>";
+    })() : ""}
     ${gate}
     ${msg}
     ${(() => {
@@ -4992,7 +5119,7 @@ function hostStatusBadge(status) {
 function hostCountsLine(d) {
   const c = d.counts || {};
   // 密封包：文件写了但宿主读的是 asar，说「已应用」会让人以为生效了
-  if (d.desktopSealed) return `${c.applied || 0}/${c.total || 0} 已写入 · ${c.pending || 0} 待写入 · ${c.na || 0} 不适用 · 未生效（宿主读 app.asar）`;
+  if (d.desktopSealed) return `${c.applied || 0}/${c.total || 0} 已写入 · 生效 0/${c.total || 0} · ${c.pending || 0} 待写入 · ${c.na || 0} 不适用 · 未生效（宿主读 app.asar）`;
   return `${c.applied || 0}/${c.total || 0} 已应用 · ${c.pending || 0} 待应用 · ${c.na || 0} 不适用`;
 }
 
@@ -5475,6 +5602,7 @@ function personaActive() {
 }
 
 function renderPersonaSection() {
+  if (!PERSONA_FEATURE) return "";
   const st = S.persona;
   if (!st.tried && !st.loading) loadPersona();
   const { host, active } = personaActive();
@@ -8260,8 +8388,8 @@ function deployState() {
 async function deploySwitch() {
   const f = deployState();
   const d = S.deploy || {};
-  const port = Number(f.port || d.memoryPort || 7989);
-  const dbName = String(f.dbName || d.dbName || "mem-purge").trim().toLowerCase();
+  const port = Number(f.port || d.memoryPort || 7999);
+  const dbName = String(f.dbName || d.dbName || "memory-eternal").trim().toLowerCase();
   if (port === Number(d.memoryPort) && dbName === String(d.dbName)) { toast(L("端口与库名都没变", "Nothing changed")); return; }
   if (!window.confirm(`切到「${dbName} @ ${port}」？\n\n会停旧实例，用新端口+新库起一个，失败自动回滚。`)) return;
   f.busy = true;
@@ -8291,15 +8419,15 @@ function renderDeployBlock() {
   if (!f.port && d.memoryPort) f.port = String(d.memoryPort);
   if (!f.dbName && d.dbName) f.dbName = d.dbName;
   return `<section class="section" aria-labelledby="h-deploy">
-      <h2 id="h-deploy"><span class="num">2</span>私有部署<span class="count">${esc(String(d.dbName || "mem-purge"))} @ ${esc(String(d.memoryPort || 7989))}</span></h2>
+      <h2 id="h-deploy"><span class="num">2</span>私有部署<span class="count">${esc(String(d.dbName || "memory-eternal"))} @ ${esc(String(d.memoryPort || 7989))}</span></h2>
       <div class="card soft">
         <div class="s-row"><div class="s-row-main">
-          <span class="mcp-line"><strong>${esc(String(d.dbName || "mem-purge"))}</strong>${badge(":" + String(d.memoryPort || 7989), "accent")}${badge("私有部署", "good")}</span>
+          <span class="mcp-line"><strong>${esc(String(d.dbName || "memory-eternal"))}</strong>${badge(":" + String(d.memoryPort || 7989), "accent")}${badge("私有部署", "good")}</span>
           <span class="mono small">${esc(d.vault || "")}</span>
           <span class="mono small muted">入口 ${esc(d.entryUrl || "")}</span>
         </div></div>
         <div class="s-choices" style="margin-top:10px">
-          <label class="field"><span>端口</span><input id="dpPort" type="text" value="${esc(f.port || "")}" placeholder="7989"></label>
+          <label class="field"><span>端口</span><input id="dpPort" type="text" value="${esc(f.port || "")}" placeholder="7999"></label>
           <label class="field"><span>库名（vault 目录后缀）</span><input id="dpDb" type="text" value="${esc(f.dbName || "")}" placeholder="mem-purge"></label>
           <label class="field"><span>迁移</span>
             <select id="dpMigrate">
@@ -8390,7 +8518,7 @@ function renderMemCliBlock() {
   const wds = d.watchdogs || [];
   const okTone = h.reachable ? "good" : "bad";
   return `<section class="section" aria-labelledby="h-cli">
-      <h2 id="h-cli"><span class="num">4</span>记忆库 CLI<span class="count">${esc(String(d.port || 7989))} · ${h.reachable ? "在线 v" + esc(String(h.version || "")) : "离线"}</span></h2>
+      <h2 id="h-cli"><span class="num">4</span>记忆库 CLI<span class="count">${esc(String(d.port || 7999))} · ${h.reachable ? "在线 v" + esc(String(h.version || "")) : "离线"}</span></h2>
       ${c.error ? alertBox("CLI 读取失败", simpleReason(c.error)) : ""}
       <div class="card soft">
         <div class="s-row"><div class="s-row-main">
@@ -8405,7 +8533,7 @@ function renderMemCliBlock() {
           <button type="button" class="small" data-cli="stop"${c.busy === "stop" ? " disabled" : ""}>停止</button>
         </div>
         </div>
-        <p class="hint">这里调的是它自带的 <code>dsh-memory</code>；重启/停止一律带死 <code>--port 7989 --vault ~/.dsh/memory-vault-mem-purge</code>，audit/ledger 额外注入 <code>MEMORY_VAULT_DIR</code>（它这两个子命令不认 --vault，只认这个环境变量）。</p>
+        <p class="hint">这里调的是它自带的 <code>dsh-memory</code>；重启/停止一律带死 <code>--port ${esc(String(d.port || 7999))} --vault ${esc(String(d.vault || "~/.dsh/memory-vault"))}</code>，audit/ledger 额外注入 <code>MEMORY_VAULT_DIR</code>（它这两个子命令不认 --vault，只认这个环境变量）。</p>
       </div>
       ${c.message ? okBox(c.message) : ""}
       ${c.audit && c.audit.json ? `<div class="card soft" style="margin-top:8px"><div class="s-row"><div class="s-row-main"><strong>待审 ${(c.audit.json.cards || []).length} 张</strong>
@@ -8419,8 +8547,8 @@ function renderMemCliBlock() {
 function bindMemCli() {
   $$("#page [data-cli]").forEach((el) => el.addEventListener("click", () => {
     const kind = el.dataset.cli;
-    if (kind === "restart" && !window.confirm("用 CLI 重启 7989 记忆库？（会带死 --vault mem-purge）")) return;
-    if (kind === "stop" && !window.confirm("停掉 7989 记忆库？桌面图标可以再拉起来。")) return;
+    if (kind === "restart" && !window.confirm("用 CLI 重启记忆库？（默认 7999 · ~/.dsh/memory-vault）")) return;
+    if (kind === "stop" && !window.confirm("停掉记忆库？（官方实例由 DSH 的 @mengbot/mem 插件负责再拉起来）")) return;
     memCliAction(kind);
   }));
 }
@@ -8515,12 +8643,12 @@ function renderPeerBlock() {
           <div class="actions"><button type="button" class="small" data-peer-copy="${esc(self && self.pairCode ? self.pairCode : "")}">复制</button>
             <button type="button" class="small" data-peer-discover>局域网发现</button></div>
         </div>
-        <p class="hint">库名 ${esc(isolated.dbName || "mem-purge")} · 端口 ${esc(String(isolated.port || 7989))} · 这个码念给对方或粘到对方面板即可；首次配对要对方确认，之后只凭码重连。</p>
+        <p class="hint">库名 ${esc(isolated.dbName || "memory-eternal")} · 端口 ${esc(String(isolated.port || 7999))} · 这个码念给对方或粘到对方面板即可；首次配对要对方确认，之后只凭码重连。</p>
       </div>
 
       <div class="s-choices" style="margin-top:10px">
         <label class="field"><span>对方地址（可选，主机）</span><input id="peerHost" type="text" value="${esc(form.host || "")}" placeholder="192.168.1.20"></label>
-        <label class="field"><span>端口</span><input id="peerPort" type="text" value="${esc(form.port || "7989")}" placeholder="7989"></label>
+        <label class="field"><span>端口</span><input id="peerPort" type="text" value="${esc(form.port || "7999")}" placeholder="7999"></label>
         <label class="field"><span>对方匹配码</span><input id="peerCode" type="text" value="${esc(form.code || "")}" placeholder="XXXX-XXXX" style="text-transform:uppercase"></label>
         <div class="actions"><button type="button" class="primary" data-peer-pair${pr.busy === "pair" ? " disabled" : ""}>${pr.busy === "pair" ? "配对中…" : "配对 / 重连"}</button></div>
       </div>
@@ -8552,7 +8680,7 @@ function bindPeer() {
     const f = pr.form || {};
     const code = String(f.code || "").trim().toUpperCase();
     const host = String(f.host || "").trim();
-    const port = Number(f.port) || 7989;
+    const port = Number(f.port) || 7999;
     if (!code && !host) { toastError(L("填对方匹配码，或主机+端口", "Enter a pair code or host+port")); return; }
     peerAction("pair", host ? { host: host, port: port, code: code } : { code: code, mode: "connect" });
   }));

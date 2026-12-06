@@ -375,6 +375,43 @@ export async function clearPersonaInFile(file, backupDir) {
   return { ok: true, file, changed: true, bytes: Buffer.byteLength(next, 'utf8') };
 }
 
+/**
+ * 彻底清掉人格痕迹（一键卸载 / 「暂时去掉人格功能」用）：
+ *  ① 所有宿主载体文件里的 persona 块（AGENTS.md、AutoKill prompt-inject.md…）
+ *  ② 插件每轮注入用的三份状态（persona-current / persona-sessions / persona-active）
+ *  ③ 卡库 data/personas
+ * 以前只清「当前宿主」那一份，切到 autokill 时 AGENTS.md 里的块就留了下来 —— 这就是卸载不干净的根。
+ * @param {string} dataDir
+ */
+export async function purgePersonaAll(dataDir) {
+  const dir = dataDir || join(HERE, '..', 'data');
+  const snap = join(dir, 'host-snapshots');
+  const targets = personaTargets();
+  const files = Object.keys(targets)
+    .map((id) => targets[id] && targets[id].file)
+    .filter(Boolean);
+  const cleared = [];
+  for (const file of files) {
+    try {
+      const r = await clearPersonaInFile(file, snap);
+      cleared.push({ file, ok: r.ok !== false, changed: !!r.changed });
+    } catch (e) {
+      cleared.push({ file, ok: false, error: String((e && e.message) || e) });
+    }
+  }
+  const removed = [];
+  const stateHome = join(dshHome(), 'autokill-purge');
+  for (const name of ['persona-current.json', 'persona-sessions.json', 'persona-active.json']) {
+    const f = join(stateHome, name);
+    try { if (existsSync(f)) { await rm(f, { force: true }); removed.push(f); } } catch { /* ignore */ }
+  }
+  try {
+    const cards = libraryDir(dir);
+    if (existsSync(cards)) { await rm(cards, { recursive: true, force: true }); removed.push(cards); }
+  } catch { /* ignore */ }
+  return { ok: true, cleared, removed, clearedCount: cleared.filter((c) => c.changed).length };
+}
+
 // ---------------------------------------------------------------- 导出
 
 /** 导出成酒馆能吃的 JSON 文本 */

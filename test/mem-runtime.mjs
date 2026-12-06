@@ -43,9 +43,10 @@ ok('4. 环境变量覆盖生效', envHit.source === 'env' && envHit.version === 
 
 // 5) 未安装的版本会回退到 profile（不抛）
 const fb = resolveMemRoot({ version: '0.0.0-nope', profileFallback: true });
-ok('5. 指定不存在版本 → 回退 profile 或 missing', fb.source === 'profile' || fb.source === 'missing', fb.source);
+// 1.3.2 起：任何已装副本（实时安装进来的）都算数，所以回退顺序是 runtime → profile → missing
+ok('5. 指定不存在版本 → 回退已装副本 / profile / missing', ['runtime', 'profile', 'missing'].includes(fb.source), fb.source);
 const noFb = resolveMemRoot({ version: '0.0.0-nope', profileFallback: false });
-ok('5b. 关掉回退 → missing', noFb.source === 'missing');
+ok('5b. 关掉回退 → runtime 或 missing', ['runtime', 'missing'].includes(noFb.source), noFb.source);
 
 // 6) 列表
 const list = listRuntimes();

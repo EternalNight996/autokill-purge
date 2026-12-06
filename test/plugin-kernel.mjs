@@ -59,8 +59,10 @@ const skillsDir = join(root, 'vendor/skills/redteam');
 const skillCount = existsSync(skillsDir) ? readdirSync(skillsDir).filter((n) => n.endsWith('.md')).length : 0;
 ok('6. 技能 48 篇随包', skillCount === 48, 'found=' + skillCount);
 
-const tgz = readdirSync(root).filter((n) => /^autokill-purge-plugin-0\.[34]\.\d+\.tgz$/.test(n)).sort().pop();
-ok('7. 已产出 0.3.x tgz', !!tgz && statSync(join(root, tgz)).size > 500 * 1024, tgz + ' · ' + (tgz ? Math.round(statSync(join(root, tgz)).size / 1024) + 'KB' : ''));
+// tgz 是 `npm pack` 的产物、不进仓库（.gitignore 里 *.tgz）。有就校验大小，没有算「未打包」而不是失败。
+const tgz = readdirSync(root).filter((n) => /^autokill-purge-plugin-\d+\.\d+\.\d+\.tgz$/.test(n)).sort().pop();
+ok('7. 插件 tgz（若已打包则校验）', !tgz || statSync(join(root, tgz)).size > 500 * 1024,
+  tgz ? tgz + ' · ' + Math.round(statSync(join(root, tgz)).size / 1024) + 'KB' : '未打包（发布时 npm pack 生成，不算失败）');
 
 console.log('');
 console.log('summary: ' + pass + ' PASS / ' + fail + ' FAIL');

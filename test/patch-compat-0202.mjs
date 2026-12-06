@@ -63,7 +63,10 @@ if (!desktop) {
 } else {
   process.env.DSH_SURFACE = 'desktop';
   const st = await c.patchStatus(desktop);
-  const want = [13, 14, 17, 18, 28, 32, 35, 40, 53, 54, 60, 62, 67, 74];
+  // 可选补丁（optional: true，目标文件可能根本没装）不参与硬判定：
+  // 比如 #28 要 @linxin666/dsh-liangshen，没装时它天然是 na，不是回归。
+  const want = [13, 14, 17, 18, 28, 32, 35, 40, 53, 54, 60, 62, 67, 74]
+    .filter((id) => { const p = (c.ALL_PATCHES || []).find((x) => x.id === id); return !(p && p.optional); });
   const bad = want.filter((id) => !(st[id] === 'applied' || st[id] === 'already'));
   ok(bad.length === 0, '桌面宿主上 ' + want.length + ' 条兼容补丁全部已注入', bad.length ? '未过: #' + bad.join(' #') : '全过');
 }

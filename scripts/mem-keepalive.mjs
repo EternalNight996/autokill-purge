@@ -25,14 +25,20 @@ const ONCE = argv.includes('--once');
 const INTERVAL = Number(argOf('--interval', 10000));
 
 function readDeploy() {
-  const def = { port: 7989, dbName: 'mem-purge' };
+  // 1.3.3：默认共用官方实例 7999 / memory-eternal / ~/.dsh/memory-vault
+  const def = { port: 7999, dbName: 'memory-eternal' };
   try {
     const raw = JSON.parse(readFileSync(join(HOME, '.dsh', 'autokill-purge-data', 'deploy.json'), 'utf8'));
     if (raw && Number(raw.port)) def.port = Number(raw.port);
     if (raw && raw.dbName) def.dbName = String(raw.dbName);
   } catch { /* 用默认 */ }
-  def.vault = join(HOME, '.dsh', 'memory-vault-' + def.dbName);
+  def.vault = join(HOME, '.dsh', def.dbName === 'memory-eternal' ? 'memory-vault' : 'memory-vault-' + def.dbName);
   return def;
+}
+
+/** 官方库的 vault 目录名就叫 memory-vault；其它库是 memory-vault-<dbName> */
+function vaultNameFor(dbName) {
+  return dbName === 'memory-eternal' ? 'memory-vault' : 'memory-vault-' + dbName;
 }
 
 function log(msg) {
@@ -75,14 +81,16 @@ const PROTECTED_PORTS = new Set([7989, 7999]);
 
 async function tick() {
   const d = readDeploy();
-  if (PROTECTED_PORTS.has(Number(d.port))) {
-    log('⚠ deploy.json 的端口 ' + d.port + ' 属于 DSH/MengBot 主记忆，拒绝保活，请把 port 改成独立端口');
-    return;
-  }
+  const wantVault = vaultNameFor(d.dbName);
+  const protectedPort = PROTECTED_PORTS.has(Number(d.port));
   const h = await health(d.port);
   if (h) {
-    const okVault = String(h.vault || '').indexOf('memory-vault-' + d.dbName) >= 0;
+    const okVault = String(h.vault || '').replace(/[\\/]+/g, '/').toLowerCase().endsWith('/' + wantVault.toLowerCase());
     if (!okVault) {
+      if (protectedPort) {
+        log('⚠ 端口 ' + d.port + ' 是官方实例（vault=' + h.vault + '），不干预');
+        return;
+      }
       log('⚠ 端口 ' + d.port + ' 上跑的不是 ' + d.dbName + '（vault=' + h.vault + '），正在纠正');
       try {
         const { execFileSync } = await import('node:child_process');
@@ -96,11 +104,15 @@ async function tick() {
     }
     return;
   }
+  if (protectedPort) {
+    log('端口 ' + d.port + ' 没在跑：这是官方实例，由 DSH 的 @mengbot/mem 插件负责，保活不接管');
+    return;
+  }
   const pid = spawnWeb(d.port, d.vault, d.dbName);
   log('端口 ' + d.port + ' 不通 → 拉起 web.js（pid ' + pid + '，vault ' + d.vault + '）');
   await new Promise((r) => setTimeout(r, 2500));
   const h2 = await health(d.port);
-  if (h2 && String(h2.vault || '').indexOf('memory-vault-' + d.dbName) >= 0) {
+  if (h2 && String(h2.vault || '').replace(/[\\/]+/g, '/').toLowerCase().endsWith('/' + wantVault.toLowerCase())) {
     log('拉起成功：v' + h2.version + ' · ' + String(h2.vault).split('\\').pop() + ' · quarantined ' + h2.quarantined);
   } else {
     log('⚠ 拉起后核对失败：' + (h2 ? JSON.stringify({ vault: h2.vault }) : '仍不可达'));

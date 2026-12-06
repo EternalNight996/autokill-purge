@@ -12,15 +12,34 @@ import { existsSync, renameSync, writeFileSync, appendFileSync, readFileSync, rm
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import net from 'node:net';
-import { desktopInstallRoots, desktopExeOf, DESKTOP_IMAGE, killImage, isWin, listProcessCommandLines } from '../web/platform.mjs';
+import { desktopInstallRoots, desktopInstallRootsDetailed, resourcesDirOf, desktopExeOf, DESKTOP_IMAGE, killImage, isWin, listProcessCommandLines } from '../web/platform.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
-const RES = 'C:/Users/Administrator/AppData/Local/Programs/DeepSeek Harness/resources';
-const ASAR = RES + '/app.asar';
-const ASIDE = RES + '/app.asar.dshpurge-aside';
+
+/**
+ * 安装目录：**运行时发现**。
+ * 历史 bug（2026-12-06 实测）：这里写死成 C:/Users/Administrator/...（开发机），
+ * 换到本机后 ASAR 指向不存在的文件 → rename 静默失败 → 落地其实什么都没做，
+ * 但日志照样写 asarExists:false（因为查的是错路径）→ 补丁永远不生效。
+ */
+const INSTALL_ROOT = (() => {
+  try {
+    for (const root of desktopInstallRoots({ discover: true })) {
+      try {
+        const res = resourcesDirOf(root);
+        if (existsSync(join(res, 'app.asar')) || existsSync(join(res, 'app'))) return root;
+      } catch { /* next */ }
+    }
+  } catch { /* ignore */ }
+  return '';
+})();
+const RES = INSTALL_ROOT ? resourcesDirOf(INSTALL_ROOT) : '';
+const ASAR = RES ? join(RES, 'app.asar') : '';
+const ASIDE = RES ? join(RES, 'app.asar.dshpurge-aside') : '';
 const EXE = (() => {
-  for (const root of desktopInstallRoots()) {
+  try { const p = INSTALL_ROOT ? desktopExeOf(INSTALL_ROOT) : ''; if (p && existsSync(p)) return p; } catch { /* next */ }
+  for (const root of desktopInstallRoots({ discover: true })) {
     try { const p = desktopExeOf(root); if (p && existsSync(p)) return p; } catch { /* next */ }
   }
   return process.env.DSH_DESKTOP_EXE || (isWin ? 'C:/Program Files/DeepSeek Harness/DeepSeek Harness.exe' : '');
@@ -35,6 +54,27 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => {
 }));
 const MODE = String(args.mode || 'land');
 const DELAY = Number(args.delay || 2500);
+if (args.dry) {
+  const info = {
+    mode: MODE,
+    installRoot: INSTALL_ROOT,
+    installRootSource: (() => {
+      try {
+        const hit = desktopInstallRootsDetailed({ discover: true }).find((x) => x.root.toLowerCase() === String(INSTALL_ROOT).toLowerCase());
+        return hit ? hit.source : 'unknown';
+      } catch { return 'unknown'; }
+    })(),
+    res: RES,
+    asar: ASAR,
+    asarExists: ASAR ? existsSync(ASAR) : false,
+    aside: ASIDE,
+    asideExists: ASIDE ? existsSync(ASIDE) : false,
+    exe: EXE,
+    exeExists: EXE ? existsSync(EXE) : false,
+  };
+  console.log(JSON.stringify(info, null, 2));
+  process.exit(0);
+}
 const WEB_PORT = Number(args.port || 8792);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

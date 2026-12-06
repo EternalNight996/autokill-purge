@@ -393,7 +393,9 @@ export async function hostStatus(dataDir) {
   const primary = hosts.find((h) => h.kind === 'desktop') || hosts[0] || null;
   let statusMap = st.patch_status || {};
   if (primary) {
-    try { statusMap = (await c.patchStatus(primary.aiBase)) || statusMap; } catch { /* 读不到就用 gatherState 的 */ }
+    // 必须在 desktop surface 下算：patchAppliesHere 会按 surface 过滤掉桌面专属补丁，
+    // 控制台进程里默认是 web —— 不切的话桌面专属补丁（如 #84 desktop-shell）永远显示 na。
+    try { statusMap = (await asDesktopSurface(() => c.patchStatus(primary.aiBase))) || statusMap; } catch { /* 读不到就用 gatherState 的 */ }
   }
   // app.asar 还在 = 桌面壳仍从 asar 里加载 dsh，resources/app 里的补丁一条都不生效
   const desktopSealed = desktopSealedNow(c);
@@ -401,6 +403,25 @@ export async function hostStatus(dataDir) {
   // 这里**不阻塞响应**：先用手上已知值（没有就按文件布局推断），后台刷新真实进程来源。
   const processLoadedFrom = loadSourceCache.value || (desktopSealed ? 'asar' : 'app');
   refreshLoadSourceInBackground();
+  const patchRowsOf = (p) => {
+    // 区分「目标文件没有」和「文件在但换了版本、pattern 没匹配」
+    let reason = null;
+    try {
+      const keys = Array.isArray(p.file) ? p.file : [p.file];
+      const known = (gather && gather.files) || [];
+      const resolved = keys.map((k) => known.find((f) => f.key === k)).filter(Boolean);
+      const anyExists = resolved.some((f) => (typeof f.exists === 'boolean' ? f.exists : existsSync(f.path)));
+      reason = anyExists ? 'code_drift' : 'target_missing';
+    } catch { reason = null; }
+    return reason;
+  };
+  // 补丁自带 unavailable 说明（功能在新版被移除/重构），优先按它报
+  const unavailableOf = (id) => {
+    try {
+      const all = (c.ALL_PATCHES || []).find((x) => x.id === id);
+      return all && all.unavailable ? String(all.unavailable) : null;
+    } catch { return null; }
+  };
   const patches = (c.ALL_PATCHES || []).map((p) => {
     const tone = patchTone(statusMap[p.id] || 'unknown');
     return {
@@ -414,7 +435,16 @@ export async function hostStatus(dataDir) {
       status: statusMap[p.id] || 'unknown',
       tone: tone.tone,
       statusZh: tone.label,
+      // 原始目标键：界面/诊断用它区分「目标没装」和「代码漂移」
+      file: p.file,
+      optional: !!p.optional,
     };
+  });
+  // 明细行：给未生效的补丁标原因（target_missing / code_drift）
+  const patchRows = patches.map((p) => {
+    if (p.status === 'applied' || p.status === 'already') return p;
+    const un = unavailableOf(p.id);
+    return Object.assign({}, p, { reason: un ? 'feature_removed' : patchRowsOf(p), note: un || undefined });
   });
   const applied = patches.filter((p) => p.tone === 'ok').length;
   const pending = patches.filter((p) => p.tone === 'wait').length;
@@ -442,8 +472,25 @@ export async function hostStatus(dataDir) {
     overridePath: st.override_path,
     overrideStatus: st.override_status,
     shim: { cmd: st.shim_cmd, ps1: st.shim_ps1, bin: st.shim_bin },
-    patches: patches,
-    counts: { total: patches.length, applied: applied, pending: pending, failed: failed, na: na, other: patches.length - applied - pending - failed - na },
+    patches: patchRows,
+    // 两个口径分开报，别再让「已写入」被读成「已生效」：
+    //   counts.applied   = 文件层面已写入补丁
+    //   effectiveApplied = 当前宿主真的会加载的那部分（asar 还在 / 进程仍读 asar 时就是 0）
+    counts: (() => {
+      // applicable = 本宿主上「有目标、能打」的补丁数（total - 目标缺失）。
+      // 这样换版本后不会因为「功能没装」把覆盖率永远压在 73/83。
+      const missingTargets = patchRows.filter((p) => p.reason === 'target_missing').length;
+      return {
+        total: patches.length,
+        applicable: patches.length - missingTargets,
+        applied: applied,
+        pending: pending,
+        failed: failed,
+        na: na,
+        other: patches.length - applied - pending - failed - na,
+      };
+    })(),
+    effectiveApplied: (!desktopSealed && processLoadedFrom !== 'asar') ? applied : 0,
     files: gather.files.map((f) => ({
       key: f.key,
       path: f.path,
@@ -620,6 +667,16 @@ async function asDesktopSurface(fn) {
     if (prev === undefined) delete process.env.DSH_SURFACE;
     else process.env.DSH_SURFACE = prev;
   }
+}
+
+/** 轻量密封判定：只看 app.asar 在不在（不扫进程/不扫宿主文件，给 readiness 这种首屏接口用） */
+export function sealedQuick() {
+  try { return !!ASAR_PATH && existsSync(ASAR_PATH); } catch { return false; }
+}
+
+/** 解包目录在不在（= 有人试过打补丁，落地前宿主不会加载它） */
+export function extractedAppPresent() {
+  try { return !!DESKTOP.resources && existsSync(join(DESKTOP.resources, 'app')); } catch { return false; }
 }
 
 /** 密封桌面宿主（asar 还在 = 补丁不会被加载）的只读探测 */

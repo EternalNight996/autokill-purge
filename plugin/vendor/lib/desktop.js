@@ -505,9 +505,34 @@ foreach ($root in $roots) {
 if ($out.Count) { @($out) | ConvertTo-Json -Compress }
 `.trim();
 
+// 快捷方式枚举是本机最贵的同步操作（PowerShell + COM，实测 25–30s）。
+// 结果放临时目录缓存 24h：换安装位置/重装时 clearDesktopLocateCache() 会删掉它。
+const SHORTCUT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+function shortcutCachePath() {
+  return path.join(os.tmpdir(), "autokill-purge-shortcut-exes.json");
+}
+function readShortcutCache() {
+  try {
+    const raw = fs.readFileSync(shortcutCachePath(), "utf8");
+    const j = JSON.parse(String(raw || "").replace(/^\uFEFF/, ""));
+    if (j && Array.isArray(j.exes) && Number(j.at) && (Date.now() - Number(j.at)) < SHORTCUT_CACHE_TTL_MS) {
+      const exes = j.exes.filter((p) => typeof p === "string" && isFile(p));
+      if (exes.length) return exes;
+    }
+  } catch {
+    /* 没缓存 / 坏了：走实时枚举 */
+  }
+  return null;
+}
+function writeShortcutCache(exes) {
+  try { fs.writeFileSync(shortcutCachePath(), JSON.stringify({ at: Date.now(), exes }), "utf8"); } catch { /* ignore */ }
+}
+
 let cachedShortcutExes;
 function shortcutOfficialExecutables() {
   if (cachedShortcutExes !== undefined) return cachedShortcutExes;
+  const hit = readShortcutCache();
+  if (hit) { cachedShortcutExes = hit; return cachedShortcutExes; }
   if (process.platform !== "win32") {
     cachedShortcutExes = [];
     return cachedShortcutExes;
@@ -531,7 +556,7 @@ function shortcutOfficialExecutables() {
     return [];
   }
   const result = uniquePaths(rows.map((item) => String(item || "").trim()).filter((fp) => isDesktopExecutable(fp) && isFile(fp)));
-  if (result.length > 0) cachedShortcutExes = result;
+  if (result.length > 0) { cachedShortcutExes = result; writeShortcutCache(result); }
   return result;
 }
 
@@ -539,6 +564,7 @@ function shortcutOfficialExecutables() {
 export function clearDesktopLocateCache() {
   cachedRunningExes = undefined;
   cachedShortcutExes = undefined;
+  try { fs.rmSync(shortcutCachePath(), { force: true }); } catch { /* ignore */ }
   cachedRegistryDirs = undefined;
 }
 

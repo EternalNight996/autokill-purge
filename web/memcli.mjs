@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { readDeploy } from './deploy.mjs';
+import { resolveMemRoot } from '../lib/mem-runtime.mjs';
 
 function memPort() { return readDeploy().port; }
 
@@ -16,6 +17,10 @@ function home() {
   return process.env.USERPROFILE || process.env.HOME || '';
 }
 export function cliPath() {
+  // 以前写死 profile 那份：用户只要没装 DSH 插件（或 pnpm 重算把它挪走），CLI 就凭空消失，
+  // 记忆中心的「重启/状态」全报 cli_missing。改成跟部署同一套解析：自维护副本 → profile 回退。
+  const root = resolveMemRoot().root;
+  if (root) return join(root, 'bin', 'dsh-memory.mjs');
   return join(home(), '.dsh', 'profiles', 'desktop', 'node_modules', 'memory-eternal', 'bin', 'dsh-memory.mjs');
 }
 export function isolatedVault() {

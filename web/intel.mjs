@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { desktopInstallRoots, resourcesDirOf } from './platform.mjs';
 
 const REPORT_NAME = /^(intel-sweep|vuln-intel)-\d{8}\.md$/;
 
@@ -16,13 +17,18 @@ function home() {
 function redteamDir() {
   return join(home(), 'redteam');
 }
+function pluginCandidates() {
+  const out = [];
+  if (process.env.DSH_PURGE_SRC) out.push(process.env.DSH_PURGE_SRC);
+  try {
+    for (const root of desktopInstallRoots({ discover: true })) out.push(join(resourcesDirOf(root), 'plugins', 'dsh-purge'));
+  } catch { /* ignore */ }
+  out.push(join(home(), 'profiles', 'desktop', 'node_modules', 'dsh-purge'));
+  out.push(join(home(), 'profiles', 'web', 'node_modules', 'dsh-purge'));
+  return out;
+}
 function dshPurgeRoot() {
-  const cands = [
-    'C:/Users/Administrator/AppData/Local/Programs/DeepSeek Harness/resources/plugins/dsh-purge',
-    join(process.env.USERPROFILE || '', '.dsh/profiles/desktop/node_modules/dsh-purge'),
-    join(process.env.USERPROFILE || '', '.dsh/profiles/web/node_modules/dsh-purge'),
-  ];
-  return cands.find((p) => p && existsSync(join(p, 'scripts', 'intel-sweep.mjs'))) || null;
+  return pluginCandidates().find((p) => p && existsSync(join(p, 'scripts', 'intel-sweep.mjs'))) || null;
 }
 
 export async function listIntelReports() {

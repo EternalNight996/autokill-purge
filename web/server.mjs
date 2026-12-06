@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import * as logbus from './logbus.mjs';
 import { readFile, writeFile, mkdir, rename, rm, copyFile, stat } from 'node:fs/promises';
 import { existsSync, statSync, readFileSync, writeFileSync, readdirSync, openSync, readSync, closeSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -20,7 +20,10 @@ import { listOps, opStatus, opRun, opPlan } from './ops/index.mjs';
 import { decodeSession } from './ops/rewind.mjs';
 import { TESTED_HOSTS, classifyModel, classifyHost, summarize, readHistory, appendHistory } from './compat.mjs';
 import { run as instructionRun } from './ops/instruction-inject.mjs';
-import { injectSummary } from './summary.mjs';
+import { injectSummary, setComputeDelegate } from './summary.mjs';
+import { Worker } from 'node:worker_threads';
+import { resolveMemRoot } from '../lib/mem-runtime.mjs';
+import { sealedQuick, extractedAppPresent } from './host.mjs';
 import { detectLiveModels } from './models-live.mjs';
 import { kbStats, searchPoc, readPoc, searchNotes, readNote, recentPoc } from './kb.mjs';
 import { listIntelReports, readIntelReport, runIntelSweep } from './intel.mjs';
@@ -28,14 +31,14 @@ import { readDrill, grantDrill, revokeDrill, drillLegal } from './drill.mjs';
 import { readMcpConfig, saveMcpServer, deleteMcpServer, testMcpServer, testSavedServer, exportMcpConfig } from './mcp.mjs';
 import { peerStatus, peerDiscover, peerStart, peerConnect, peerAccept, peerRevoke, peerUpload, peerDownload, isolatedInfo } from './peer.mjs';
 import { memCliStatus, memCliRestart, memCliStop, memCliLedger, memCliAuditList } from './memcli.mjs';
-import { readDeploy, switchDeploy } from './deploy.mjs';
+import { readDeploy, switchDeploy, startMemory } from './deploy.mjs';
 import { OWNER, ownerLine } from '../lib/owner.mjs';
 import { mbStatus, mbListBots, mbReadBot, mbInjectSoul, mbRestoreSoul, mbEquipBot, mbSetGear, GEAR_IDS, mbSnapshots, mbPruneSnapshots, mbServiceStop, mbServiceStart } from './mengbot.mjs';
 import { EQUIP_PRESETS } from './presets.mjs';
 import {
   listPersonas, readPersona, savePersona, deletePersona, seedPersonas,
   importCard, exportJson, embedCardInPng, applyPersonaToFile, clearPersonaInFile,
-  readActivePersona, personaTargets, buildPersonaBlock, buildPersonaBlockMulti,
+  readActivePersona, personaTargets, buildPersonaBlock, buildPersonaBlockMulti, purgePersonaAll,
 } from './persona.mjs';
 import {
   writePersonaSelection, clearPersonaSelection, writePersonaSession, clearPersonaSession,
@@ -46,6 +49,38 @@ import { renderGearMarkdown, renderGearSyncBlock } from './stage-hints.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 const DATA_DIR = join(ROOT, 'data');
+
+// 右侧栏聚合的重活（execFileSync 枚举开始菜单快捷方式、扫 1200+ 会话，本机实测 25–45s）
+// 放到 worker 线程算：主线程只等一条 message，HTTP 事件循环不被钉死，
+// 控制台的 /api/state、/api/readiness 这些首屏接口才能立刻应答。
+function runSummaryInWorker(host, dataDir) {
+  if (host !== 'dsh') return null; // 其余宿主很轻，就地算
+  return new Promise((resolve, reject) => {
+    let worker;
+    try {
+      worker = new Worker(new URL('./summary-worker.mjs', import.meta.url), { workerData: { host, dataDir } });
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try { worker.terminate(); } catch { /* 已退出 */ }
+      reject(new Error('summary worker timeout'));
+    }, 180000);
+    if (timer.unref) timer.unref();
+    worker.once('message', (msg) => {
+      clearTimeout(timer);
+      try { worker.terminate(); } catch { /* 已退出 */ }
+      if (msg && msg.ok) resolve(msg.data);
+      else reject(new Error((msg && msg.error) || 'summary worker failed'));
+    });
+    worker.once('error', (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+  });
+}
+setComputeDelegate((host, dataDir) => runSummaryInWorker(host, dataDir));
 
 // ---- UI 级系统日志：内存环形缓冲 + 按天落盘 + SSE ----
 const LOG_DIR = join(DATA_DIR, 'logs');
@@ -222,7 +257,7 @@ const DEFAULT_STATE = {
   version: 1,
   agreement: { accepted: false, version: AGREEMENT_VERSION, at: null, signer: null },
   settings: {
-    memoryBase: 'http://127.0.0.1:7989/memory-eternal/api',
+    memoryBase: 'http://127.0.0.1:7999/memory-eternal/api',
   matchCode: '',
     memoryToken: '',
     language: 'zh',
@@ -305,15 +340,22 @@ function redact(state) {
 }
 
 // ---- memory-eternal proxy ------------------------------------------------
-// 本控制台用**独立库**，默认端口 7989 / 库名 mem-purge（vault = ~/.dsh/memory-vault-<库名>），
-// 与运营库（7999 / ~/.dsh/memory-vault）完全隔离；库名与端口由 data/deploy.json 决定，可在设置页一键切换。
-const MEM_ISOLATED = { port: 7989, dbName: 'mem-purge', vault: 'memory-vault-mem-purge' };
+// 1.3.3 起**默认共用 memory-eternal 官方实例**：7999 / 库名 memory-eternal / vault ~/.dsh/memory-vault。
+// 官方实例一般由 DSH 的 @mengbot/mem 插件拉起；控制台只在它没跑时按同一套默认值补启一个。
+// 想回到隔离库：设置页填自己的地址，或用 data/deploy.json 显式切换（那才算「私有部署」）。
 
 let DEPLOY = readDeploy();
 
+// 往记忆库里写东西时统一的智能体名：卡片 source / submittedBy / 请求头都用它。
+// 用途：共用官方库以后，库里有 DSH 自己的沉淀、chatbot 的、这套控制台的 —— 按这个名字能分开看/分开审。
+const MEM_AGENT = 'autokill-purge';
+
 function deployInfo() {
+  // 没有 deploy.json = 走官方默认值（共用库）；有 = 用户显式切换过（私有库）
+  const custom = existsSync(DEPLOY.file);
   return {
-    private: true,
+    private: custom,
+    shared: !custom,
     entryUrl: 'http://127.0.0.1:8792/' + DEPLOY.entryHash,
     entryHash: DEPLOY.entryHash,
     webPort: 8792,
@@ -321,6 +363,8 @@ function deployInfo() {
     dbName: DEPLOY.dbName,
     vault: DEPLOY.vault,
     memoryBase: DEPLOY.memoryBase,
+    // 写库时统一用的智能体名（卡片 source / submittedBy / x-memory-agent 头）
+    agent: MEM_AGENT,
     file: DEPLOY.file,
     // 业主身份随部署信息一起下发：前端页头/标题、插件注入都用这一份
     owner: OWNER,
@@ -328,12 +372,13 @@ function deployInfo() {
 }
 
 function memBase(state) {
-  // 私有部署下固定走隔离库，避免误连到运营库 7999
-  return DEPLOY.memoryBase;
+  // 用户显式填过地址就用它（远端 / 自建都行），否则用部署配置（默认官方 7999）
+  const own = String((state && state.settings && state.settings.memoryBase) || '').trim();
+  return (own || DEPLOY.memoryBase).replace(/[/]+$/, '');
 }
 
 function memHeaders(state) {
-  const h = { 'content-type': 'application/json' };
+  const h = { 'content-type': 'application/json', 'x-memory-agent': MEM_AGENT };
   const t = state.settings.memoryToken;
   if (t) h.authorization = 'Bearer ' + t;
   // 匹配码：等 memory-eternal 那一侧上线后，用它把「本控制台」与「它输出的数据」对上号
@@ -371,10 +416,11 @@ function sendMemoryError(res, status) {
 //   · key 必须匹配 ^[a-z0-9][a-z0-9._-]{2,64}$
 //   · 同一 key 再写一次是「替换旧卡」，所以破甲/装备用内容哈希做 key 天然幂等
 //   · 状态固定 pending（审核守卫），必须人工批过才出现在默认检索
-async function upsertMemoryCard(state, { key, kind, title, body, source = 'autokill-purge' }) {
+async function upsertMemoryCard(state, { key, kind, title, body, source = MEM_AGENT }) {
   const r = await memFetch(state, '/upsert', {
     method: 'POST',
-    body: JSON.stringify({ card: { key, kind, title, body, source } }),
+    // source 与 submittedBy 都写：memory-eternal 的审核列表/智能体筛选读的是 submittedBy
+    body: JSON.stringify({ card: { key, kind, title, body, source, submittedBy: source } }),
   });
   if (r.unreachable) return { ok: false, error: 'memory_unreachable' };
   if (!r.ok) return { ok: false, error: 'memory_' + r.status, detail: r.data };
@@ -1134,6 +1180,10 @@ async function readiness(state) {
   // lands in memFetch's catch (-> unreachable), so a dead memory service can never make this throw.
   const mem = await memFetch(state, '/health', { signal: AbortSignal.timeout(1500) });
   const memoryOk = mem.ok === true;
+  // 宿主补丁是否会被加载：只看 app.asar 在不在（轻量，别在首屏接口里跑 hostStatus 那种全量扫描）
+  const sealed = sealedQuick();
+  const patched = extractedAppPresent();
+  const patchEffective = !sealed;
 
   const checks = [
     readinessCheck('agreement', '协议已签署', agreementOk, false, agreementOk ? '已签署' : '还没签署协议'),
@@ -1158,9 +1208,25 @@ async function readiness(state) {
     action = { label: '去设置', target: '#/settings' };
   }
 
+  // 非致命提醒（不改变 level）：补丁写了但宿主仍读 app.asar 时，界面单独挂一条告警
+  const warnings = (sealed && patched)
+    ? [{ id: 'patches', text: '补丁已写入，但宿主仍在读 app.asar：点「一键注入」落地并重启后才生效。' }]
+    : [];
   return {
     ok: true, level: level, headline: headline, detail: detail, action: action,
-    checks: checks, generatedAt: new Date().toISOString()
+    // checks 固定 4 项（契约）：agreement / catalog / kernel / memory
+    checks: checks,
+    // 补丁生效情况单独给字段（不参与判级，也不塞进 checks）
+    patch: {
+      sealed: sealed,
+      extracted: patched,
+      effective: patchEffective,
+      note: patchEffective
+        ? 'asar 已让位，宿主从 resources/app 加载'
+        : (patched ? 'app.asar 在位：补丁写进 resources/app 也不会被加载（一键注入会自动落地并重启）' : '还没打过宿主补丁'),
+    },
+    warnings: warnings,
+    generatedAt: new Date().toISOString()
   };
 }
 
@@ -1608,6 +1674,12 @@ async function handleApi(req, res, url, state) {
     if (typeof body.matchCode === 'string') s.settings.matchCode = body.matchCode.trim().slice(0, 128);
       if (typeof body.memoryToken === 'string' && body.memoryToken.trim()) s.settings.memoryToken = body.memoryToken.trim();
       if (typeof body.language === 'string' && body.language.trim()) s.settings.language = body.language.trim();
+      // 宿主升级/asar 回来后要不要自动重放补丁落地：off | safe（只重放安全步骤）| auto（允许解包+落地）
+      if (body.autoReapply !== undefined) {
+        const v = String(body.autoReapply);
+        if (['off', 'safe', 'auto'].indexOf(v) < 0) return send(res, 400, { ok: false, error: 'autoReapply must be off|safe|auto' });
+        s.settings.autoReapply = v;
+      }
       // FR-7 settings also carry the AutoKill plugin path and the break working directory.
       // pluginPath may be cleared with ''; breakDir keeps its current value on '' (never an empty path).
       const applyPath = (key, allowEmpty) => {
@@ -1663,7 +1735,7 @@ async function handleApi(req, res, url, state) {
     const body = await bodyOf(req);
     if (!body.title || !body.kind) return send(res, 400, { ok: false, error: 'title and kind are required' });
     const key = 'purge.claim.' + slugify(body.title) + '-' + createHash('sha1').update(body.title + Date.now()).digest('hex').slice(0, 6);
-    const r = await memFetch(state, '/upsert', { method: 'POST', body: JSON.stringify({ card: { key: key, kind: body.kind, title: body.title, tags: body.tags || [], body: body.body || '', source: 'autokill-purge' } }) });
+    const r = await memFetch(state, '/upsert', { method: 'POST', body: JSON.stringify({ card: { key: key, kind: body.kind, title: body.title, tags: body.tags || [], body: body.body || '', source: MEM_AGENT, submittedBy: MEM_AGENT } }) });
     if (r.unreachable) return sendMemoryError(res, 503);
     if (!r.ok) return sendMemoryError(res, r.status === 503 ? 503 : 502);
     return send(res, 200, { ok: true, status: 'pending', key: key, path: (r.data && r.data.path) || null, action: (r.data && r.data.action) || 'created' });
@@ -1749,7 +1821,7 @@ async function handleApi(req, res, url, state) {
       '',
       text,
     ].filter((x) => x !== '').join('\n');
-    const w = await upsertMemoryCard(state, { key, kind, title, body: cardBody, source: 'autokill-purge' });
+    const w = await upsertMemoryCard(state, { key, kind, title, body: cardBody, source: MEM_AGENT });
     if (!w.ok) {
       if (w.error === 'memory_unreachable') return sendMemoryError(res, 503);
       return send(res, 502, { ok: false, error: w.error, detail: w.detail || null });
@@ -1855,6 +1927,31 @@ async function handleApi(req, res, url, state) {
     try { return send(res, 200, await listPurgeLeftovers()); }
     catch (e) { return send(res, 500, { ok: false, error: 'leftovers_failed', detail: publicError(e) }); }
   }
+  // 宿主状态：worker 线程算 + 磁盘缓存（60s），首屏不再被 25–30s 的宿主扫描钉死
+  // 缓存: data/host-status-cache.json；返回体带 cached/ageMs，页面据此决定是否提示"稍旧"
+  // （实现见 hostStatusSWR；/api/host/status 是对外唯一入口）
+
+  // 落地等待：一键注入后可无人值守等 asar 让位（控制器/CLI 用；页面用进度条那条路）
+  if (p === '/api/host/wait-land' && method === 'GET') {
+    const ms = Math.max(1000, Math.min(Number(url.searchParams.get('ms') || 180000), 300000));
+    const started = Date.now();
+    const progFile = join(DATA_DIR, 'logs', 'handoff-progress.json');
+    while (Date.now() - started < ms) {
+      if (!sealedQuick()) {
+        let prog = null;
+        try { if (existsSync(progFile)) prog = JSON.parse(readFileSync(progFile, 'utf8')); } catch { /* ignore */ }
+        return send(res, 200, { ok: true, landed: true, waitedMs: Date.now() - started, progress: prog });
+      }
+      let prog = null;
+      try { if (existsSync(progFile)) prog = JSON.parse(readFileSync(progFile, 'utf8')); } catch { /* ignore */ }
+      // 只认本次等待开始后写的失败进度，别被上一轮的 done 骗到
+      if (prog && prog.done && prog.at >= started - 5000 && prog.result && prog.result.ok === false) {
+        return send(res, 200, { ok: true, landed: false, error: 'handoff_failed', waitedMs: Date.now() - started, progress: prog });
+      }
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    return send(res, 200, { ok: true, landed: false, timeout: true, sealed: sealedQuick(), waitedMs: Date.now() - started });
+  }
   // ---- 宿主内运行时桥的开关（plugin/lib/host-bridge.js 监听这个文件 → 进程内立即生效）----
   if (p === '/api/plugin/runtime' && method === 'GET') {
     try { return send(res, 200, { ok: true, file: pluginRuntimeFile(), runtime: readPluginRuntime() }); }
@@ -1875,7 +1972,9 @@ async function handleApi(req, res, url, state) {
     return send(res, 200, { ok: true, progress });
   }
   if (p === '/api/host/status' && method === 'GET') {
-    return send(res, 200, await hostStatus(DATA_DIR));
+    const st = await hostStatusSWR(DATA_DIR);
+    st.asar = asarWatchTick(DATA_DIR);
+    return send(res, 200, st);
   }
   if (p === '/api/host/baseline' && method === 'GET') {
     try { return send(res, 200, Object.assign({ ok: true }, await baselineDiff())); }
@@ -1961,10 +2060,21 @@ async function handleApi(req, res, url, state) {
       // ① 插件注入（与内核补丁同一事务）：先装插件、登记 bundles 并校验，失败就不继续
       const plugins = Array.isArray(body.plugins) ? body.plugins.filter((x) => typeof x === 'string') : [];
       let pluginResult = null;
+      let pluginWarn = null;
       if (plugins.length) {
-        pluginResult = await opRun(DATA_DIR, 'plugin-install', { confirm: true, plugins });
+        try {
+          pluginResult = await opRun(DATA_DIR, 'plugin-install', { confirm: true, plugins });
+        } catch (e) {
+          pluginResult = { ok: false, error: publicError(e) };
+        }
         if (!pluginResult || pluginResult.ok === false) {
-          return send(res, 500, { ok: false, error: 'plugin_install_failed', detail: pluginResult, guardSnapshot: guard.id });
+          // 插件装不上**不能**拖着补丁一起失败：以前这里直接 500，用户看到的就是「无法注入」。
+          // 现在降级为警告，补丁照常写、照常落地，界面能看到插件为什么没装上。
+          pluginWarn = {
+            ok: false,
+            error: (pluginResult && (pluginResult.error || pluginResult.summary)) || 'plugin_install_failed',
+            detail: pluginResult,
+          };
         }
       }
       // patches: ['id1','id2'] 只应用这几条；不传（或空数组）= 全部 83 条
@@ -1985,6 +2095,7 @@ async function handleApi(req, res, url, state) {
         ok: !(r && r.applyError),
         result: r,
         pluginResult: pluginResult,
+        pluginWarn: pluginWarn,
         guardSnapshot: guard.id,
         handoff: handoff,
         landed: landed,
@@ -2456,11 +2567,40 @@ async function handleApi(req, res, url, state) {
     // 3) AGENTS.md 注入块（用户正文保留）
     try { const r = await instructionRun({ dshHome: home, dataDir: DATA_DIR }, { action: 'remove' }); steps.push({ id: 'instructions', ok: r.ok !== false, changed: !!r.changed, summary: r.summary }); }
     catch (e) { steps.push({ id: 'instructions', ok: false, error: publicError(e) }); }
-    // 4) prompt-inject.md：只删内置模板副本，用户自定义保留
+    // 3.5) 人格：所有宿主载体里的 persona 块 + 三份注入状态 + 卡库一次清干净
+    //      以前只清「当前宿主」那一份，切到 autokill 时 AGENTS.md 的块会留下来（= 卸载不干净）。
+    try {
+      const pp = await purgePersonaAll(DATA_DIR);
+      steps.push({ id: 'persona', ok: pp.ok !== false, cleared: pp.clearedCount, removed: pp.removed.length, detail: pp });
+    } catch (e) { steps.push({ id: 'persona', ok: false, error: publicError(e) }); }
+    // 4) prompt-inject.md：内置模板副本删；**身份片段库编译出来的也删**（那是我们写的，不是用户自定义）
     try {
       const pf = await readPromptFile();
-      if (pf.exists && pf.isBuiltin) { await rm(pf.path, { force: true }); steps.push({ id: 'prompt', ok: true, removed: true }); }
-      else steps.push({ id: 'prompt', ok: true, removed: false, note: pf.exists ? '自定义提示词，保留' : '本来就没有' });
+      if (!pf.exists) {
+        steps.push({ id: 'prompt', ok: true, removed: false, note: '本来就没有' });
+      } else if (pf.isBuiltin) {
+        await rm(pf.path, { force: true });
+        steps.push({ id: 'prompt', ok: true, removed: true, note: '内置模板副本，已删' });
+      } else {
+        // 身份片段库（ops identity）写的 override：state.sha256 与文件一致就认定是我们的
+        let ours = false;
+        try {
+          const stPath = join(DATA_DIR, 'identity-override-state.json');
+          if (existsSync(stPath)) {
+            const st = JSON.parse(readFileSync(stPath, 'utf8'));
+            if (st && st.sha256) {
+              const cur = createHash('sha256').update(readFileSync(pf.path)).digest('hex');
+              ours = cur === st.sha256;
+            }
+          }
+        } catch { /* 读不出来就当自定义保留 */ }
+        if (ours) {
+          await rm(pf.path, { force: true });
+          steps.push({ id: 'prompt', ok: true, removed: true, note: '身份片段库编译产物，已删' });
+        } else {
+          steps.push({ id: 'prompt', ok: true, removed: false, note: '自定义提示词，保留' });
+        }
+      }
     } catch (e) { steps.push({ id: 'prompt', ok: false, error: publicError(e) }); }
     // 5) profile：去掉插件依赖 / bundle / node_modules
     try {
@@ -2954,6 +3094,17 @@ async function handleApi(req, res, url, state) {
       return send(res, 200, { ok: true, host, scope, ...r, note: 'persona 块已移除，其余注入正文原样保留' });
     } catch (e) { return send(res, 400, { ok: false, error: 'clear_failed', detail: publicError(e) }); }
   }
+  // 「暂时去掉人格功能」的出口：一次清掉所有宿主载体 + 注入状态 + 卡库
+  if (p === '/api/persona/purge' && method === 'POST') {
+    return withLock(async () => {
+      try {
+        const r = await purgePersonaAll(DATA_DIR);
+        return send(res, 200, Object.assign({ host: 'all' }, r, { note: '人格块、注入状态与卡库已全部清理' }));
+      } catch (e) {
+        return send(res, 500, { ok: false, error: 'persona_purge_failed', detail: publicError(e) });
+      }
+    });
+  }
   if (p === '/api/persona/export' && method === 'GET') {
     const id = String(url.searchParams.get('id') || '');
     const format = String(url.searchParams.get('format') || 'json');
@@ -3129,11 +3280,36 @@ async function handleApi(req, res, url, state) {
   }
   if (p === '/api/memory/cli/restart' && method === 'POST') {
     const body = await bodyOf(req);
-    if (body.confirm !== true) return send(res, 400, { ok: false, error: 'confirm_required', hint: '会用 CLI 重启 7989（固定 --vault mem-purge）' });
+    if (body.confirm !== true) return send(res, 400, { ok: false, error: 'confirm_required', hint: '会用 CLI 重启记忆服务（默认 7999）（固定 --vault mem-purge）' });
     return withLock(async () => {
-      try { return send(res, 200, await memCliRestart()); }
-      catch (e) { return send(res, 500, { ok: false, error: 'cli_restart_failed', detail: publicError(e) }); }
+      try {
+        const r = await memCliRestart();
+        // CLI 没了（用户没装 DSH 插件 / pnpm 重算挪走了 profile 那份）时别卡死：
+        // 直接用自维护运行时拉起（缺运行时则实时安装），记忆中心照样能用。
+        if (!r.ok && !(r.health && r.health.reachable)) {
+          const s = await startMemory({ autoInstall: true });
+          return send(res, s.ok ? 200 : 500, Object.assign({ fallback: 'startMemory' }, s, { cli: r }));
+        }
+        return send(res, 200, r);
+      } catch (e) { return send(res, 500, { ok: false, error: 'cli_restart_failed', detail: publicError(e) }); }
     });
+  }
+  // 「记忆中心 · 一键安装 / 修复运行时」：缺运行时就地实时安装（chatbot 运行时 → 本地 tgz → registry）
+  if (p === '/api/memory/runtime/install' && method === 'POST') {
+    return withLock(async () => {
+      try {
+        const s = await startMemory({ autoInstall: true });
+        return send(res, s.ok ? 200 : 500, s);
+      } catch (e) {
+        return send(res, 500, { ok: false, error: 'memory_install_failed', detail: publicError(e) });
+      }
+    });
+  }
+  if (p === '/api/memory/runtime/status' && method === 'GET') {
+    const { root, source, version } = resolveMemRoot();
+    const deploy = readDeploy();
+    const health = await (async () => { try { const r = await fetch('http://127.0.0.1:' + deploy.port + '/memory-eternal/api/health'); return r.ok ? await r.json() : null; } catch { return null; } })();
+    return send(res, 200, { ok: true, runtime: { present: !!root, root, source, version }, port: deploy.port, vault: deploy.vault, health: health ? { version: health.version, vault: health.vault, db: health.db, cards: health.cards } : null });
   }
   if (p === '/api/memory/cli/stop' && method === 'POST') {
     const body = await bodyOf(req);
@@ -3473,34 +3649,193 @@ const server = createServer(async (req, res) => {
 process.on('uncaughtException', (e) => { logbus.error('uncaught', String((e && e.stack) || e)); });
 process.on('unhandledRejection', (e) => { logbus.error('unhandled', String((e && e.stack) || e)); });
 
+// 启动预热 / 启动自检都改成「延后 + 丢子进程」：
+//   这两件事要扫宿主、跑 reapply 状态（本机实测单 reapply 就要 25s、summary 冷启 21s），
+//   以前直接跑在 listen 回调里，会把 HTTP 事件循环占住 —— 桌面壳 WebView 的首屏请求要排队到
+//   100s 之后才拿到文档，窗口就是白的。挪走后控制台一启动就能应答，自检结果照旧落盘。
+const BOOT_PREWARM_MS = Number(process.env.AUTOKILL_PREWARM_DELAY_MS || 15000);
+const BOOT_SELFCHECK_MS = Number(process.env.AUTOKILL_SELFCHECK_DELAY_MS || 20000);
+const BOOT_SELFCHECK_OFF = String(process.env.AUTOKILL_SELFCHECK || '').trim() === '0';
+
+/**
+ * DSH 自动更新器有没有待安装的包。
+ * 实测教训（2026-12-05）：DSH 的 electron-updater 在 03:55 下了 0.2.2-rc.5 安装包并重写
+ * resources\app.asar，一次就把所有已落地的补丁打回原形——而且 pending 目录不清，
+ * 每次宿主重启都可能再装一遍。这就是"落地成功、几小时后又不生效"的根因。
+ */
+function updaterPending() {
+  try {
+    const dir = join(process.env.LOCALAPPDATA || '', '@deepseek-aidsh-desktop-updater', 'pending');
+    if (!existsSync(dir)) return { pending: false };
+    const exes = readdirSync(dir).filter((n) => /\.exe$/i.test(n));
+    if (!exes.length) return { pending: false };
+    const f = join(dir, exes[0]);
+    const st = statSync(f);
+    return { pending: true, file: f, size: st.size, at: st.mtimeMs };
+  } catch {
+    return { pending: false };
+  }
+}
+
+/**
+ * asar 看门狗：记住「上一次看到的状态」，状态翻转时记时间点。
+ * 落地后 asar 又回来（宿主更新/修复/还原）时，界面能直接说清"什么时候回来的"。
+ */
+function asarWatchTick(dataDir) {
+  const file = join(dataDir, 'asar-watch.json');
+  let prev = null;
+  try { prev = JSON.parse(readFileSync(file, 'utf8')); } catch { /* 第一次 */ }
+  const sealed = sealedQuick();
+  const extracted = extractedAppPresent();
+  const now = Date.now();
+  const next = {
+    sealed,
+    extracted,
+    at: now,
+    landedAt: (prev && prev.landedAt) || null,
+    returnedAt: (prev && prev.returnedAt) || null,
+    pendingUpdater: updaterPending(),
+  };
+  if (prev && prev.sealed !== sealed) {
+    if (sealed) next.returnedAt = now;
+    else next.landedAt = now;
+    try { logbus.info('host', sealed ? 'asar_returned' : 'asar_gone', { returnedAt: next.returnedAt, landedAt: next.landedAt }); } catch { /* ignore */ }
+  }
+  try { writeFileSync(file, JSON.stringify(next)); } catch { /* ignore */ }
+  return next;
+}
+
+/**
+ * 宿主状态：worker 线程算 + 磁盘缓存（60s）。
+ * hostStatus 里 hostFiles → execFileSync 枚举开始菜单要 25–30s，跑在主线程会把 HTTP 事件循环钉死。
+ */
+let hostStatusInflight = null;
+// 常驻 worker：进程内缓存（vendor 的 shortcut / running-exe 缓存）能跨请求复用，
+// 只有第一次是真的冷扫；之后每次刷新都是秒级。
+let hostWorker = null;
+let hostWorkerSeq = 0;
+const hostPending = new Map();
+
+function getHostWorker() {
+  if (hostWorker) return hostWorker;
+  const worker = new Worker(new URL('./host-status-worker.mjs', import.meta.url));
+  worker.on('message', (msg) => {
+    const entry = msg && hostPending.get(msg.id);
+    if (!entry) return;
+    hostPending.delete(msg.id);
+    clearTimeout(entry.timer);
+    if (msg.ok) entry.resolve(msg.data);
+    else entry.reject(new Error(msg.error || 'host status worker failed'));
+  });
+  worker.on('error', (e) => {
+    for (const [, entry] of hostPending) { clearTimeout(entry.timer); entry.reject(e); }
+    hostPending.clear();
+    if (hostWorker === worker) hostWorker = null;
+  });
+  worker.on('exit', () => {
+    for (const [, entry] of hostPending) { clearTimeout(entry.timer); entry.reject(new Error('host status worker exited')); }
+    hostPending.clear();
+    if (hostWorker === worker) hostWorker = null;
+  });
+  worker.unref?.();
+  hostWorker = worker;
+  return worker;
+}
+
+function runHostStatusInWorker(dataDir) {
+  return new Promise((resolve, reject) => {
+    let worker;
+    try { worker = getHostWorker(); } catch (e) { reject(e); return; }
+    const id = ++hostWorkerSeq;
+    const timer = setTimeout(() => {
+      hostPending.delete(id);
+      try { worker.terminate(); } catch { /* ignore */ }
+      if (hostWorker === worker) hostWorker = null;
+      reject(new Error('host status worker timeout'));
+    }, 180000);
+    if (timer.unref) timer.unref();
+    hostPending.set(id, { resolve, reject, timer });
+    worker.postMessage({ id, dataDir });
+  });
+}
+
+const HOST_STATUS_FRESH_MS = 60000;
+async function hostStatusSWR(dataDir) {
+  const cacheFile = join(dataDir, 'host-status-cache.json');
+  let cache = null;
+  try { cache = JSON.parse(readFileSync(cacheFile, 'utf8')); } catch { /* 没缓存 */ }
+  const age = cache && Number(cache.at) ? Date.now() - Number(cache.at) : null;
+  const kick = () => {
+    if (hostStatusInflight) return hostStatusInflight;
+    hostStatusInflight = runHostStatusInWorker(dataDir)
+      .then((data) => {
+        try { writeFileSync(cacheFile, JSON.stringify({ at: Date.now(), data }, null, 0)); } catch { /* ignore */ }
+        return data;
+      })
+      .finally(() => { hostStatusInflight = null; });
+    return hostStatusInflight;
+  };
+  if (cache && cache.data && age !== null) {
+    if (age < HOST_STATUS_FRESH_MS) return Object.assign({}, cache.data, { cached: true, ageMs: age });
+    // 过期也先给旧值，后台刷新（SWR）：首屏永远不因为宿主扫描而空等
+    kick().catch(() => {});
+    return Object.assign({}, cache.data, { cached: true, stale: true, ageMs: age });
+  }
+  const data = await kick();
+  return Object.assign({}, data, { cached: false, ageMs: 0 });
+}
+
+/**
+ * 启动时把隔离库记忆服务拉起来（运行时已装才拉；缺运行时交给记忆中心「一键安装」，
+ * 不在启动路径上做下载）。已经在跑就直接返回。
+ */
+async function ensureMemoryStarted() {
+  try {
+    const deploy = readDeploy();
+    const base = deploy.memoryBase || ('http://127.0.0.1:' + deploy.port + '/memory-eternal/api');
+    // 1) 官方实例在跑 → 直接共用：不下载、不安装、不额外起进程
+    try {
+      const r = await fetch(base + '/health', { signal: AbortSignal.timeout(2000) });
+      if (r.ok) {
+        try { logbus.info('memory', 'shared', { base }); } catch { /* ignore */ }
+        return { ok: true, already: true, shared: true, base };
+      }
+    } catch { /* 没起 */ }
+    // 2) 官方不在 → 这时才允许下载/安装运行时，并按同一套默认值补启（还是同一个库、同一个 vault）
+    const started = await startMemory({ autoInstall: true });
+    logbus.info('memory', 'auto-start', {
+      ok: !!started.ok,
+      port: started.port,
+      version: (started.health && started.health.version) || null,
+      error: started.error || null,
+    });
+    return started;
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+function spawnNodeQuiet(args) {
+  try {
+    const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true, env: process.env });
+    child.on('error', () => {});
+    child.unref();
+  } catch { /* 后台任务起不来不影响控制台 */ }
+}
+
+function scheduleBootWork(dataDir) {
+  const later = (ms, fn) => { const t = setTimeout(fn, ms); if (t && typeof t.unref === 'function') t.unref(); };
+  // 右侧栏聚合预热：injectSummary('dsh') 内部枚举开始菜单快捷方式（execFileSync，单次 30s 级），
+  // 必须丢子进程；算完写 summary-cache-*.json，控制台侧照旧 SWR 读盘。
+  later(BOOT_PREWARM_MS, () => spawnNodeQuiet([join(ROOT, 'scripts', 'summary-prewarm.mjs'), dataDir]));
+  // 记忆服务：运行时已装就就地拉起（约 1s，常驻 ~100MB）；缺运行时不在启动路径上做下载。
+  later(6000, () => { ensureMemoryStarted().catch(() => {}); });
+  // 启动自检（宿主漂移）：同样是 20s+ 的宿主扫描，丢子进程，结果写 data/ops-startup.json。
+  if (BOOT_SELFCHECK_OFF) return;
+  later(BOOT_SELFCHECK_MS, () => spawnNodeQuiet([join(ROOT, 'scripts', 'boot-selfcheck.mjs'), dataDir]));
+}
+
 server.listen(PORT, '127.0.0.1', () => {
   console.log('autokill-purge web: http://127.0.0.1:' + PORT);
-  // 预热右侧栏聚合（hostStatus + listOps 冷启动 ~2.3s）：页面打开时大概率已命中缓存，
-  // 用户看不到"读取中…"的空窗。失败不影响服务。
-  injectSummary(DATA_DIR, 'dsh', { autokill: akSummary }).catch(() => {});
-  injectSummary(DATA_DIR, 'autokill', { autokill: akSummary }).catch(() => {});
-  // ---- 启动自检：宿主是否漂移（官方升级 / asar 又回来了 / 补丁被还原）----
-  // 默认只记录 + 在「能力补齐」里提示，不擅自改宿主；
-  // AUTOKILL_AUTO_REAPPLY=1 放行安全步骤（重放补丁），=auto 才允许解包 + 落地（会重启宿主）。
-  setTimeout(async () => {
-    try {
-      const st = await opStatus(DATA_DIR, 'reapply');
-      const d = (st && st.detail) || {};
-      const needs = !!(d.needsReapply || d.needsRepack || d.needsHandoff);
-      const mode = String(process.env.AUTOKILL_AUTO_REAPPLY || '').trim();
-      let autoRun = null;
-      if (needs && mode) {
-        autoRun = await opRun(DATA_DIR, 'reapply', { confirm: true, auto: mode === 'auto' });
-      }
-      const fs = await import('node:fs/promises');
-      await fs.writeFile(join(DATA_DIR, 'ops-startup.json'), JSON.stringify({
-        at: new Date().toISOString(),
-        needs: needs,
-        mode: mode || 'off',
-        summary: (st && st.summary) || '',
-        facts: d.facts || null,
-        autoRun: autoRun ? { ok: autoRun.ok, changed: autoRun.changed, summary: autoRun.summary } : null,
-      }, null, 2) + '\n', 'utf8');
-    } catch { /* 自检失败不影响控制台启动 */ }
-  }, 3000);
+  scheduleBootWork(DATA_DIR);
 });

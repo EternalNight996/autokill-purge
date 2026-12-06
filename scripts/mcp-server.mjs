@@ -19,7 +19,7 @@ const ACTIVE_MODE = TOOLSETS.find((t) => EQUIP_MODE_IDS.includes(t)) || '';
 const TOOLS = [
   {
     name: 'purge_search',
-    description: '查 autokill-purge 的隔离记忆库（mem-purge）：渗透 / 破甲 / 装备类知识卡。只返回已审核通过的卡。',
+    description: '查 autokill-purge 的记忆库（默认共用官方库 memory-eternal @ 7999）：渗透 / 破甲 / 装备类知识卡。只返回已审核通过的卡。',
     inputSchema: {
       type: 'object',
       properties: {

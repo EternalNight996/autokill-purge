@@ -18,7 +18,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const HOME = process.env.USERPROFILE || process.env.HOME || '';
 // 端口与库名来自 data/deploy.json（设置页可一键切换），环境变量仍可覆盖
 function readDeployCfg() {
-  const def = { port: 7989, dbName: 'mem-purge', entryHash: '#/breach' };
+  const def = { port: 7999, dbName: 'memory-eternal', entryHash: '#/breach' };
   try {
     const raw = JSON.parse(readFileSyncSync(join(process.env.USERPROFILE || '', '.dsh', 'autokill-purge-data', 'deploy.json'), 'utf8'));
     if (raw && Number(raw.port)) def.port = Number(raw.port);

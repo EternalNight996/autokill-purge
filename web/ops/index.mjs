@@ -14,11 +14,34 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeResult } from './contract.mjs';
+import { desktopInstallRoots, resourcesDirOf, desktopExeOf } from '../platform.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-export const RESOURCES_DIR = 'C:/Users/Administrator/AppData/Local/Programs/DeepSeek Harness/resources';
-export const DESKTOP_EXE = 'C:/Users/Administrator/AppData/Local/Programs/DeepSeek Harness/DeepSeek Harness.exe';
+/**
+ * 桌面安装目录：**运行时发现**，不再写死某台机器的路径。
+ * 历史坑：这里曾经写死 C:/Users/Administrator/...（开发机路径），换到 eternal 这台机器后
+ * resourcesDir 指向不存在的目录 → plugin-install 找不到 pnpm（pnpm_missing）→ 一键注入直接 500「无法注入」。
+ */
+function resolveDesktopInstall() {
+  let roots = [];
+  try { roots = desktopInstallRoots({ discover: true }) || []; } catch { roots = []; }
+  const usable = roots.find((r) => {
+    try {
+      const res = resourcesDirOf(r);
+      return existsSync(join(res, 'app.asar')) || existsSync(join(res, 'app'));
+    } catch { return false; }
+  });
+  const root = usable || roots[0] || '';
+  return {
+    resources: root ? resourcesDirOf(root) : '',
+    exe: root ? desktopExeOf(root) : '',
+  };
+}
+
+const DESKTOP_INSTALL = resolveDesktopInstall();
+export const RESOURCES_DIR = DESKTOP_INSTALL.resources;
+export const DESKTOP_EXE = DESKTOP_INSTALL.exe;
 
 /** 注册顺序 = UI 展示顺序 */
 export const OPS_ORDER = ['reapply', 'restart', 'plugin-install', 'identity', 'instruction-inject', 'rewind', 'redteam-pack'];

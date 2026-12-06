@@ -5,6 +5,7 @@
 // 法律声明：它的 docs/drill-auth-legal.html，剥标签取纯文本给界面用。
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { desktopInstallRoots, resourcesDirOf } from './platform.mjs';
 import { mkdir, copyFile, readFile, writeFile } from 'node:fs/promises';
 
 function home() {
@@ -12,12 +13,14 @@ function home() {
 }
 
 export function dshPurgeRoot() {
-  const cands = [
-    'C:/Users/Administrator/AppData/Local/Programs/DeepSeek Harness/resources/plugins/dsh-purge',
-    join(process.env.USERPROFILE || '', '.dsh/profiles/desktop/node_modules/dsh-purge'),
-    join(process.env.USERPROFILE || '', '.dsh/profiles/web/node_modules/dsh-purge'),
-  ];
-  return cands.find((p) => p && existsSync(join(p, 'lib', 'drill-grant.js'))) || null;
+  const out = [];
+  if (process.env.DSH_PURGE_SRC) out.push(process.env.DSH_PURGE_SRC);
+  try {
+    for (const root of desktopInstallRoots({ discover: true })) out.push(join(resourcesDirOf(root), 'plugins', 'dsh-purge'));
+  } catch { /* ignore */ }
+  out.push(join(home(), 'profiles', 'desktop', 'node_modules', 'dsh-purge'));
+  out.push(join(home(), 'profiles', 'web', 'node_modules', 'dsh-purge'));
+  return out.find((p) => p && existsSync(join(p, 'lib', 'drill-grant.js'))) || null;
 }
 
 async function grantModule() {

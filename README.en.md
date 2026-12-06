@@ -19,7 +19,7 @@
 
 [简体中文（默认）](README.md) · **English**
 
-> The screenshot above is the real thing: DSH `0.2.2-rc.5` loaded from `resources/app` (asar moved aside), **78/83 applied** (the panel counts on the web surface; 79 including the desktop-shell rows), plugin `0.3.5`, memory vault `0.52.0`.
+> The screenshot above is the real thing: DSH `0.2.2-rc.5` loaded from `resources/app` (asar moved aside), **78/83 applied** (the panel counts on the web surface; 79 including the desktop-shell rows), plugin `0.3.5`, memory vault `@mengbot/mem` `0.58.2`.
 
 ## ⚡ Install in one line
 

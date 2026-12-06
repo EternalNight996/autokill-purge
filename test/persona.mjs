@@ -2,6 +2,7 @@
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import {
   seedPersonas, listPersonas, readPersona, savePersona, deletePersona,
@@ -13,7 +14,8 @@ let pass = 0, fail = 0;
 const ok = (n, c, extra = '') => { if (c) { pass++; console.log('PASS  ' + n + (extra ? ' — ' + extra : '')); } else { fail++; console.log('FAIL  ' + n + (extra ? ' — ' + extra : '')); } };
 
 const dir = mkdtempSync(join(tmpdir(), 'ap-persona-'));
-const cardPng = 'F:/MyApp/eternal/autokill-purge/assets/autokill-purge.png';
+// 不要写死别的机器上的绝对路径：按仓库相对位置解析
+const cardPng = fileURLToPath(new URL('../assets/autokill-purge.png', import.meta.url));
 
 try {
   // 1. 播种

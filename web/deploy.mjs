@@ -11,9 +11,12 @@ import { spawn, execFile } from 'node:child_process';
 import { existsSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensureMemHome, memEnv } from '../scripts/mem-home.mjs';
-import { resolveMemRoot } from '../lib/mem-runtime.mjs';
+import { resolveMemRoot, ensureMemRuntime } from '../lib/mem-runtime.mjs';
 
-const DEFAULTS = { port: 17890, dbName: 'mem-purge', entryHash: '#/breach' };
+// 1.3.3：默认改为**共用 memory-eternal 官方实例**（7999 / 库名 memory-eternal / vault ~/.dsh/memory-vault）。
+// 官方实例通常由 DSH 的 @mengbot/mem 插件拉起；控制台只在它没跑时按同一套默认值补启一个，
+// 不再另起一份隔离库（旧行为：17890 + memory-vault-mem-purge）。
+const DEFAULTS = { port: 7999, dbName: 'memory-eternal', entryHash: '#/breach' };
 const NAME_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
 
 function home() {
@@ -29,8 +32,11 @@ function logDir() {
   return join(home(), '.dsh', 'autokill-purge-logs');
 }
 
+/** 官方库的 vault 就叫 memory-vault（不带后缀）；其它库沿用 memory-vault-<dbName> */
 export function vaultFor(dbName) {
-  return join(home(), '.dsh', 'memory-vault-' + dbName);
+  const name = String(dbName || '');
+  if (name === 'memory-eternal') return join(home(), '.dsh', 'memory-vault');
+  return join(home(), '.dsh', 'memory-vault-' + name);
 }
 
 export function readDeploy() {
@@ -95,9 +101,11 @@ function spawnWeb(port, vault) {
   if (!web || !existsSync(web)) {
     throw new Error('找不到 memory-eternal 运行时：先跑 node scripts/ensure-mem-runtime.mjs（当前 source=' + memSource + '）');
   }
+  // 说明：缺运行时的自动安装走 startMemory()，那里会先 ensureMemRuntime() 再回到这里。
   const out = join(logDir(), 'memory-' + port + '.log');
   // 独立家目录 + 显式 vault：否则 memory-eternal 的看门狗会按公共偏好把实例拽回运营库
-  const dbName = String(vault).split(/[\\/]/).pop().replace(/^memory-vault-/, '');
+  const vaultBase = String(vault).split(/[\\/]/).pop();
+  const dbName = vaultBase === 'memory-vault' ? 'memory-eternal' : vaultBase.replace(/^memory-vault-/, '');
   const MEM = ensureMemHome({ port, dbName });
   const env = memEnv(vault, { MEMORY_VAULT_DIR: vault });
   const child = spawn(process.execPath, [web, '--port', String(port), '--vault', vault], {
@@ -180,5 +188,45 @@ export async function switchDeploy({ port, dbName, migrate = false }) {
     health: { version: health.version, vault: health.vault, db: health.db, quarantined: health.quarantined, cards: health.cards },
     migration: migration,
     steps: steps,
+  };
+}
+
+
+/**
+ * 起（或确保起）隔离库记忆服务。
+ *   缺运行时 → 先实时安装（本机 chatbot 运行时 / local-pkgs tgz / npm registry），再起。
+ * 给「记忆中心 · 一键安装 / 重启」和脚本用；不抛错，只返回结构化结果。
+ */
+export async function startMemory({ autoInstall = true, waitMs = 40000 } = {}) {
+  const deploy = readDeploy();
+  let { root, source } = resolveMemRoot();
+  let install = null;
+  if (!root && autoInstall) {
+    install = await ensureMemRuntime();
+    if (!install.ok) {
+      return { ok: false, error: 'runtime_missing', detail: install.error || 'install_failed', install, source: 'missing', port: deploy.port, vault: deploy.vault };
+    }
+    ({ root, source } = resolveMemRoot());
+  }
+  if (!root) {
+    return { ok: false, error: 'runtime_missing', detail: '没有可用的 memory-eternal 运行时', source, port: deploy.port, vault: deploy.vault };
+  }
+  let launched = null;
+  try {
+    launched = spawnWeb(deploy.port, deploy.vault);
+  } catch (e) {
+    return { ok: false, error: 'spawn_failed', detail: String((e && e.message) || e), runtime: { root, source }, port: deploy.port };
+  }
+  const health = await waitHealth(deploy.port, waitMs);
+  return {
+    ok: !!health,
+    error: health ? null : 'health_timeout',
+    port: deploy.port,
+    vault: deploy.vault,
+    log: launched.log,
+    pid: launched.pid,
+    health: health ? { version: health.version, vault: health.vault, db: health.db, cards: health.cards } : null,
+    runtime: { root, source },
+    install,
   };
 }

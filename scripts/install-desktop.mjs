@@ -34,8 +34,8 @@ function memPort() {
   try {
     const file = join(process.env.USERPROFILE || '', '.dsh', 'autokill-purge-data', 'deploy.json');
     const raw = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-    return Number(raw.port) || 7989;
-  } catch { return 7989; }
+    return Number(raw.port) || 7999;
+  } catch { return 7999; }
 }
 const MEM_PORT = memPort();
 const WEB_PORT = Number(process.env.PURGE_WEB_PORT || 8792);

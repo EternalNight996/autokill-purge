@@ -202,7 +202,7 @@ async function dshPayload(out, dataDir) {
   const counts = st.counts || {};
   let dshVersion = null;
   try {
-    const asarPath = (st.baseline && st.baseline.asarPath) || 'C:/Users/Administrator/AppData/Local/Programs/DeepSeek Harness/resources/app.asar';
+    const asarPath = (st.baseline && st.baseline.asarPath) || '';
     const resDir = join(asarPath, '..');
     dshVersion = JSON.parse(readFileSync(join(resDir, 'app', 'dsh', 'package.json'), 'utf8')).version || null;
   } catch { dshVersion = null; }
@@ -412,6 +412,15 @@ async function autokillPayload(out, provider) {
  * @param {{autokill?: () => Promise<any>}} providers
  */
 const CACHE = new Map();
+
+/**
+ * 计算委托：默认 null（就地算）。
+ * 就地算的 injectSummary('dsh') 会跑 execFileSync 枚举开始菜单快捷方式（本机实测 25–45s），
+ * 直接把 HTTP 事件循环钉死 —— 控制台首屏的 /api/state、/api/readiness 全被卡在后面。
+ * 服务端在这里挂一个 worker 线程实现，重活离开主线程。
+ */
+let COMPUTE_DELEGATE = null;
+export function setComputeDelegate(fn) { COMPUTE_DELEGATE = typeof fn === 'function' ? fn : null; }
 const INFLIGHT = new Map();
 const CACHE_TTL = 15000;
 
@@ -458,7 +467,13 @@ export async function injectSummary(dataDir, hostId = 'dsh', providers = {}, opt
   const kick = () => {
     const existing = INFLIGHT.get(key);
     if (existing) return existing;
-    const p = compute();
+    const delegated = COMPUTE_DELEGATE ? COMPUTE_DELEGATE(id, dataDir) : null;
+    const p = delegated
+      ? Promise.resolve(delegated).then((data) => {
+        if (data && data.ok) { CACHE.set(key, { at: Date.now(), data }); writeSummaryCache(dataDir, id, data); }
+        return data;
+      })
+      : compute();
     INFLIGHT.set(key, p);
     p.then(() => { if (INFLIGHT.get(key) === p) INFLIGHT.delete(key); }).catch(() => { if (INFLIGHT.get(key) === p) INFLIGHT.delete(key); });
     return p;
