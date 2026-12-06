@@ -23,7 +23,7 @@ import { run as instructionRun } from './ops/instruction-inject.mjs';
 import { injectSummary, setComputeDelegate } from './summary.mjs';
 import { Worker } from 'node:worker_threads';
 import { resolveMemRoot } from '../lib/mem-runtime.mjs';
-import { sealedQuick, extractedAppPresent, removeOwnPresets, restoreProfileBackups } from './host.mjs';
+import { sealedQuick, extractedAppPresent, removeOwnPresets, restoreProfileBackups, removePluginFromProfile } from './host.mjs';
 import { detectLiveModels } from './models-live.mjs';
 import { kbStats, searchPoc, readPoc, searchNotes, readNote, recentPoc } from './kb.mjs';
 import { listIntelReports, readIntelReport, runIntelSweep } from './intel.mjs';
@@ -2640,28 +2640,8 @@ async function handleApi(req, res, url, state) {
     } catch (e) { steps.push({ id: 'prompt', ok: false, error: publicError(e) }); }
     // 5) profile：去掉插件依赖 / bundle / node_modules
     try {
-      const prof = join(home, 'profiles', 'desktop');
-      const pkgPath = join(prof, 'package.json');
-      let changed = false;
-      if (existsSync(pkgPath)) {
-        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-        for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-          if (pkg[k] && Object.prototype.hasOwnProperty.call(pkg[k], 'autokill-purge-plugin')) { delete pkg[k]['autokill-purge-plugin']; changed = true; }
-        }
-        const b = pkg.dsh && pkg.dsh.profile && pkg.dsh.profile.bundles;
-        if (Array.isArray(b)) { const n = b.filter((x) => x !== 'autokill-purge-plugin'); if (n.length !== b.length) { pkg.dsh.profile.bundles = n; changed = true; } }
-        if (changed) writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
-      }
-      await rm(join(prof, 'node_modules', 'autokill-purge-plugin'), { recursive: true, force: true });
-      // 自检：依赖 / bundle / node_modules 三处都要干净，否则报失败（避免“点成功但没卸掉”）
-      const after = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, 'utf8')) : {};
-      let depLeft = false;
-      for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-        if (after[k] && Object.prototype.hasOwnProperty.call(after[k], 'autokill-purge-plugin')) depLeft = true;
-      }
-      const bundleLeft = !!((after.dsh && after.dsh.profile && Array.isArray(after.dsh.profile.bundles)) && after.dsh.profile.bundles.includes('autokill-purge-plugin'));
-      const dirLeft = existsSync(join(prof, 'node_modules', 'autokill-purge-plugin'));
-      steps.push({ id: 'profile', ok: !depLeft && !bundleLeft && !dirLeft, changed, pluginRemoved: !depLeft && !bundleLeft && !dirLeft, detail: { depLeft, bundleLeft, dirLeft } });
+      const pr = await removePluginFromProfile();
+      steps.push({ id: 'profile', ok: pr.clean, changed: pr.changed, pluginRemoved: pr.clean, detail: pr });
     } catch (e) { steps.push({ id: 'profile', ok: false, error: publicError(e) }); }
     // 6) 红队预设里的工具行（避免留下指向已删插件的坏行）
     try {

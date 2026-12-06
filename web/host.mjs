@@ -1288,6 +1288,40 @@ export async function restoreProfileBackups({ dry = false } = {}) {
   return out;
 }
 
+/** 从 profile 彻底移除 autokill-purge-plugin：依赖声明 + bundles + node_modules，并自检 */
+export async function removePluginFromProfile({ dry = false } = {}) {
+  const prof = join(dshHome(), 'profiles', 'desktop');
+  const pkgPath = join(prof, 'package.json');
+  const dir = join(prof, 'node_modules', 'autokill-purge-plugin');
+  let pkg = null;
+  let changed = false;
+  try { pkg = JSON.parse(await readFile(pkgPath, 'utf8')); } catch { pkg = null; }
+  if (pkg) {
+    for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+      if (pkg[k] && Object.prototype.hasOwnProperty.call(pkg[k], 'autokill-purge-plugin')) { delete pkg[k]['autokill-purge-plugin']; changed = true; }
+    }
+    const b = pkg.dsh && pkg.dsh.profile && pkg.dsh.profile.bundles;
+    if (Array.isArray(b)) {
+      const n = b.filter((x) => x !== 'autokill-purge-plugin');
+      if (n.length !== b.length) { pkg.dsh.profile.bundles = n; changed = true; }
+    }
+  }
+  if (!dry) {
+    if (pkg && changed) { try { await writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8'); } catch { /* ignore */ } }
+    try { await rm(dir, { recursive: true, force: true }); } catch { /* 占用就留着，下面自检会报 */ }
+  }
+  // 自检：依赖 / bundle / 目录三处都要干净
+  let after = null;
+  try { after = dry ? pkg : JSON.parse(await readFile(pkgPath, 'utf8')); } catch { after = null; }
+  let depLeft = false;
+  for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    if (after && after[k] && Object.prototype.hasOwnProperty.call(after[k], 'autokill-purge-plugin')) depLeft = true;
+  }
+  const bundleLeft = !!((after && after.dsh && after.dsh.profile && Array.isArray(after.dsh.profile.bundles)) && after.dsh.profile.bundles.includes('autokill-purge-plugin'));
+  const dirLeft = dry ? existsSync(dir) : existsSync(dir);
+  return { changed, depLeft, bundleLeft, dirLeft, clean: !depLeft && !bundleLeft && !dirLeft };
+}
+
 /** 本控制台为了“让补丁有目标”而装进 profile 的包：卸载时连依赖声明一起移除 */
 export const INSTALLED_FOR_PATCHES = [
   '@deepseek-ai/dsh-hooks-claude-code',

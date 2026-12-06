@@ -154,34 +154,23 @@ try {
     progress('asar-back', 40, 'app.asar 已放回');
   }
 
+  let web = null;
   if (MODE === 'uninstall') {
     // 插件必须在这里删：宿主已停，node_modules 里的文件不再被 mmap 占用；
     // 只靠控制台进程内删，Windows 上大概率 EBUSY，用户重启 DSH 就会「插件还在」。
     progress('plugin-remove', 45, '从 profile 移除 autokill-purge-plugin');
     try {
-      const prof = join(process.env.USERPROFILE || '', '.dsh', 'profiles', 'desktop');
-      const pkgPath = join(prof, 'package.json');
-      if (existsSync(pkgPath)) {
-        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-        let changed = false;
-        for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-          if (pkg[k] && Object.prototype.hasOwnProperty.call(pkg[k], 'autokill-purge-plugin')) { delete pkg[k]['autokill-purge-plugin']; changed = true; }
-        }
-        const b = pkg.dsh && pkg.dsh.profile && pkg.dsh.profile.bundles;
-        if (Array.isArray(b)) {
-          const n = b.filter((x) => x !== 'autokill-purge-plugin');
-          if (n.length !== b.length) { pkg.dsh.profile.bundles = n; changed = true; }
-        }
-        if (changed) writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
-      }
-      rmSync(join(prof, 'node_modules', 'autokill-purge-plugin'), { recursive: true, force: true });
-      progress('plugin-removed', 50, '插件已从 profile 移除');
+      // 与服务端共用同一实现（原来两边各写一份，容易一边改了另一边没改）
+      web = web || await import(pathToFileURL(join(ROOT, 'web', 'host.mjs')).href);
+      const pr = await web.removePluginFromProfile();
+      progress('plugin-removed', 50, pr.clean ? '插件已从 profile 移除' : '插件移除不完整（还有残留，详见日志）');
+      if (!pr.clean) log('plugin removal incomplete: ' + JSON.stringify(pr));
     } catch (e) {
       log('plugin remove failed: ' + (e && e.message));
     }
 
     progress('restore-files', 55, '按 asar 原件还原宿主文件');
-    const web = await import(pathToFileURL(join(ROOT, 'web', 'host.mjs')).href);
+    web = web || await import(pathToFileURL(join(ROOT, 'web', 'host.mjs')).href);
     let restored = null;
     try {
       restored = await web.factoryRestore();
