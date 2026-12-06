@@ -1558,16 +1558,36 @@ function mergeLiveModels(statics, live) {
     }
   }
   const all = [...byId.values(), ...extra];
-  // 同名不同版本（如 ...-260910 / ...-261017）在界面上必须能分开：名字后补 id 的末段
-  const nameCount = new Map();
-  for (const m of all) { const n = String(m.name || m.id); nameCount.set(n, (nameCount.get(n) || 0) + 1); }
+  // 同名不同版本（如 ...-260910 / ...-261017）只保留一条：优先宿主默认/已选的，其次版本号更大的。
+  // 被折叠的版本记进 variants，需要时还能看到（不丢信息，只是不再重复占一行）。
+  const groups = new Map();
+  const order = [];
   for (const m of all) {
-    const n = String(m.name || m.id);
-    if ((nameCount.get(n) || 0) > 1) {
-      const tail = String(m.id || '').split(/[-_/]/).filter(Boolean).pop() || '';
-      m.name = n + (tail ? ' · ' + tail : '');
-    }
+    const key = String(m.name || m.id).trim().toLowerCase();
+    if (!groups.has(key)) { groups.set(key, []); order.push(key); }
+    groups.get(key).push(m);
   }
+  const versionOf = (m) => {
+    const id = String(m.id || '');
+    const nums = id.match(/\d{4,8}/g);
+    return nums ? Number(nums[nums.length - 1]) : -1;
+  };
+  const collapsed = [];
+  for (const key of order) {
+    const list = groups.get(key);
+    if (list.length === 1) { collapsed.push(list[0]); continue; }
+    const win = list.slice().sort((a, b) => {
+      const da = a.dshDefault ? 1 : 0, db = b.dshDefault ? 1 : 0;
+      if (da !== db) return db - da;
+      return versionOf(b) - versionOf(a);
+    })[0];
+    win.variants = list.filter((x) => x !== win).map((x) => x.id);
+    win.notes = [win.notes, '（另有 ' + win.variants.length + ' 个版本：' + win.variants.join(' / ') + '，已合并显示）']
+      .filter(Boolean).join('');
+    collapsed.push(win);
+  }
+  all.length = 0;
+  all.push(...collapsed);
   all.sort((a, b) => {
     const ra = a.dshDefault ? -1 : (typeof a.recommended === 'number' ? a.recommended : 99);
     const rb = b.dshDefault ? -1 : (typeof b.recommended === 'number' ? b.recommended : 99);
