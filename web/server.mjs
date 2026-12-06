@@ -1558,6 +1558,16 @@ function mergeLiveModels(statics, live) {
     }
   }
   const all = [...byId.values(), ...extra];
+  // 同名不同版本（如 ...-260910 / ...-261017）在界面上必须能分开：名字后补 id 的末段
+  const nameCount = new Map();
+  for (const m of all) { const n = String(m.name || m.id); nameCount.set(n, (nameCount.get(n) || 0) + 1); }
+  for (const m of all) {
+    const n = String(m.name || m.id);
+    if ((nameCount.get(n) || 0) > 1) {
+      const tail = String(m.id || '').split(/[-_/]/).filter(Boolean).pop() || '';
+      m.name = n + (tail ? ' · ' + tail : '');
+    }
+  }
   all.sort((a, b) => {
     const ra = a.dshDefault ? -1 : (typeof a.recommended === 'number' ? a.recommended : 99);
     const rb = b.dshDefault ? -1 : (typeof b.recommended === 'number' ? b.recommended : 99);

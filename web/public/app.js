@@ -2697,7 +2697,7 @@ function renderSimpleOperation() {
             <div class="model-pick-list">
               ${(S.models || []).map((m) => `<label class="model-pick-item${chosen2.includes(m.id) ? " on" : ""}">
                 <input type="checkbox" data-model-id="${esc(m.id)}"${chosen2.includes(m.id) ? " checked" : ""}>
-                <span>${esc(simpleText(m.name || m.id))}<span class="mono small muted" style="margin-left:6px">${esc(m.id)}</span></span>
+                <span>${esc(simpleText(m.name || m.id))}<span class="mono small muted" style="margin-left:6px">${esc(m.id)}</span>${m.dshPurge === "default" ? badge("默认适配", "good") : m.dshPurge === "supported" ? badge("已适配", "good") : badge("未实测", "")}</span>
               </label>`).join("")}
             </div>
           </div>
@@ -4385,7 +4385,7 @@ function renderFlowModelStep(mode) {
     return `<button type="button" class="pick" data-model="${esc(m.id)}" data-focus="model-${esc(m.id)}" aria-pressed="${on}">
       <span class="pick-top"><span class="pick-name">${esc(simpleText(m.name))}</span>${on ? (pickedModels.length > 1 ? badge(String(idx + 1), "accent") : badge("已选", "accent")) : ""}</span>
       <span class="pick-note">${esc(simpleText(m.tagline || m.notes || m.family || ""))}</span>
-      <span class="pick-meta mono">${esc(m.id)}${m.liveProvider ? " · " + esc(m.liveProvider) : ""}</span>
+      <span class="pick-meta mono">${esc(m.id)}${m.liveProvider ? " · " + esc(m.liveProvider) : ""}${m.dshPurge === "default" ? " · 默认适配" : m.dshPurge === "supported" ? " · 已适配" : " · 未实测"}</span>
     </button>`;
   };
   return `<section class="section" aria-labelledby="f-model-h">
