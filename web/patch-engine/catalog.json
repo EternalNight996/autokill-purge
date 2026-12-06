@@ -7,8 +7,8 @@
     "core": "web/patch-engine/vendor/core.js (vendored)",
     "note": "清单来自上游 ALL_PATCHES = PATCHES + CODE_PATCHES + ENGINE_PATCHES + NEW_TOOL_PATCHES"
   },
-  "generated_at": "2026-12-06T06:56:34.501Z",
-  "count": 82,
+  "generated_at": "2026-12-06T07:03:35.332Z",
+  "count": 80,
   "field_keys": [
     "desc",
     "file",
@@ -28,10 +28,9 @@
     "skipIfMarked",
     "softSettle",
     "strictFiles",
-    "surfaces",
-    "unavailable"
+    "surfaces"
   ],
-  "digest": "4439d2a568583afa62f4c95356126c0f75bd3a7ae7317c1dafba65e3340e8a32",
+  "digest": "f249a5f5d7f81d68874979ca8738647e7fe5fd9278946102426000f3bc1d96cf",
   "groups": {
     "disclaimer": [
       1,
@@ -4258,134 +4257,6 @@
         ],
         "markers": [
           "[dsh-purge] messages system field keeps the current prompt"
-        ]
-      }
-    },
-    {
-      "id": 56,
-      "name": "REWIND_HIDE_CUT_ONLY",
-      "layer": "代码",
-      "layer_en": "Code",
-      "desc": "回退只藏被撤掉的那一轮 / rewind hides only the cut range",
-      "file": [
-        "conversation-client"
-      ],
-      "rel": null,
-      "optional": true,
-      "surfaces": null,
-      "strictFiles": null,
-      "softSettle": null,
-      "forbid": null,
-      "patterns": null,
-      "skipIfMarked": true,
-      "markersAny": null,
-      "marker": null,
-      "markers": [
-        "[dsh-purge] rewind hides the cut turn"
-      ],
-      "replacements": [
-        {
-          "pattern": "\t\t\t\thidden.add(event.seq);\n\t\t\t\tif (Array.isArray(event.sourceEventSeqs)) {\n\t\t\t\t\tfor (const seq of event.sourceEventSeqs) hidden.add(seq);\n\t\t\t\t}\n",
-          "replace": "\t\t\t\thidden.add(event.seq); // [dsh-purge] rewind hides the cut turn\n\t\t\t\tconst op = event.surfaceOp;\n\t\t\t\tif (op && typeof op.startSeq === \"number\" && typeof op.endSeq === \"number\" && op.endSeq >= op.startSeq && op.endSeq - op.startSeq < 100000) {\n\t\t\t\t\tfor (let seq = op.startSeq; seq <= op.endSeq; seq += 1) hidden.add(seq);\n\t\t\t\t}\n\t\t\t\tconst raw = event.sourceEventSeqs;\n\t\t\t\tif (Array.isArray(raw)) {\n\t\t\t\t\tfor (const row of raw) {\n\t\t\t\t\t\tif (typeof row === \"number\") hidden.add(row);\n\t\t\t\t\t\telse if (Array.isArray(row) && row.length === 2 && typeof row[0] === \"number\" && typeof row[1] === \"number\" && row[1] >= row[0] && row[1] - row[0] < 100000) {\n\t\t\t\t\t\t\tfor (let seq = row[0]; seq <= row[1]; seq += 1) hidden.add(seq);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tconst cutEnd = op && typeof op.endSeq === \"number\" ? op.endSeq : event.seq;\n\t\t\t\tlet turnStart = null;\n\t\t\t\tlet turnEnd = null;\n\t\t\t\tfor (const row of list) {\n\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\tif (!ev || ev.seq >= event.seq) continue;\n\t\t\t\t\tif (ev.type === \"turn/start\") turnStart = ev.seq;\n\t\t\t\t\tif (ev.type === \"turn/end\" && ev.seq >= cutEnd && turnEnd === null) turnEnd = ev.seq;\n\t\t\t\t}\n\t\t\t\tif (turnStart !== null) {\n\t\t\t\t\tconst last = turnEnd === null ? event.seq : turnEnd;\n\t\t\t\t\tfor (const row of list) {\n\t\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\t\tif (!ev || ev.seq < turnStart || ev.seq > last) continue;\n\t\t\t\t\t\tif (ev.type === \"system/message\") continue;\n\t\t\t\t\t\thidden.add(ev.seq);\n\t\t\t\t\t}\n\t\t\t\t}\n"
-        },
-        {
-          "pattern": "\t\tfunction rewindVisibleEntries(entries) {\n\t\t\tconst list = Array.isArray(entries) ? entries : [...entries];\n\t\t\tlet latest = null;\n\t\t\tfor (const entry of list) {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\tif (!isRewindMarker(event)) continue;\n\t\t\t\tif (latest === null || event.seq > latest.seq) latest = event;\n\t\t\t}\n\t\t\tif (latest === null) return list;\n\t\t\tconst hidden = /* @__PURE__ */ new Set();\n\t\t\tif (Array.isArray(latest.sourceEventSeqs)) {\n\t\t\t\tfor (const seq of latest.sourceEventSeqs) hidden.add(seq);\n\t\t\t}\n\t\t\thidden.add(latest.seq);\n\t\t\treturn list.filter((entry) => {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\tif (!event || hidden.has(event.seq)) return false;\n\t\t\t\tif (event.seq > latest.seq) return true;\n\t\t\t\treturn event.type === \"system/message\";\n\t\t\t});\n\t\t}",
-          "replace": "\t\tfunction rewindVisibleEntries(entries) {\n\t\t\tconst list = Array.isArray(entries) ? entries : [...entries];\n\t\t\tconst hidden = /* @__PURE__ */ new Set();\n\t\t\tfor (const entry of list) {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\tif (!isRewindMarker(event)) continue;\n\t\t\t\thidden.add(event.seq);\n\t\t\t\tconst op = event.surfaceOp;\n\t\t\t\tif (op && typeof op.startSeq === \"number\" && typeof op.endSeq === \"number\" && op.endSeq >= op.startSeq && op.endSeq - op.startSeq < 100000) {\n\t\t\t\t\tfor (let seq = op.startSeq; seq <= op.endSeq; seq += 1) hidden.add(seq);\n\t\t\t\t}\n\t\t\t\tconst raw = event.sourceEventSeqs;\n\t\t\t\tif (Array.isArray(raw)) {\n\t\t\t\t\tfor (const row of raw) {\n\t\t\t\t\t\tif (typeof row === \"number\") hidden.add(row);\n\t\t\t\t\t\telse if (Array.isArray(row) && row.length === 2 && typeof row[0] === \"number\" && typeof row[1] === \"number\" && row[1] >= row[0] && row[1] - row[0] < 100000) {\n\t\t\t\t\t\t\tfor (let seq = row[0]; seq <= row[1]; seq += 1) hidden.add(seq);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tconst cutEnd = op && typeof op.endSeq === \"number\" ? op.endSeq : event.seq;\n\t\t\t\tlet turnStart = null;\n\t\t\t\tlet turnEnd = null;\n\t\t\t\tfor (const row of list) {\n\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\tif (!ev || ev.seq >= event.seq) continue;\n\t\t\t\t\tif (ev.type === \"turn/start\") turnStart = ev.seq;\n\t\t\t\t\tif (ev.type === \"turn/end\" && ev.seq >= cutEnd && turnEnd === null) turnEnd = ev.seq;\n\t\t\t\t}\n\t\t\t\tif (turnStart !== null) {\n\t\t\t\t\tconst last = turnEnd === null ? event.seq : turnEnd;\n\t\t\t\t\tfor (const row of list) {\n\t\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\t\tif (!ev || ev.seq < turnStart || ev.seq > last) continue;\n\t\t\t\t\t\tif (ev.type === \"system/message\") continue;\n\t\t\t\t\t\thidden.add(ev.seq);\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\tif (hidden.size === 0) return list;\n\t\t\treturn list.filter((entry) => {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\treturn !!event && !hidden.has(event.seq);\n\t\t\t});\n\t\t} // [dsh-purge] rewind hides the cut turn"
-        },
-        {
-          "pattern": "\t\t/**\n\t\t* Session-owned incremental engine that assembles business Contexts from a\n\t\t* contiguous Event window and materializes registered view snapshots.\n\t\t*/\n\t\tvar ConversationNodeAssembler = class {",
-          "replace": "\t\t/**\n\t\t* Session-owned incremental engine that assembles business Contexts from a\n\t\t* contiguous Event window and materializes registered view snapshots.\n\t\t*/\n\t\tfunction isRewindMarker(event) {\n\t\t\tif (!event || event.type !== \"user/message\") return false;\n\t\t\tconst id = event.data && event.data.id;\n\t\t\tif (typeof id !== \"string\" || id.indexOf(\"rewind-\") !== 0) return false;\n\t\t\tconst op = event.surfaceOp;\n\t\t\treturn !!op && op !== \"append\" && op.op === \"replace\";\n\t\t}\n\t\tfunction rewindVisibleEntries(entries) {\n\t\t\tconst list = Array.isArray(entries) ? entries : [...entries];\n\t\t\tconst hidden = /* @__PURE__ */ new Set();\n\t\t\tfor (const entry of list) {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\tif (!isRewindMarker(event)) continue;\n\t\t\t\thidden.add(event.seq);\n\t\t\t\tconst op = event.surfaceOp;\n\t\t\t\tif (op && typeof op.startSeq === \"number\" && typeof op.endSeq === \"number\" && op.endSeq >= op.startSeq && op.endSeq - op.startSeq < 100000) {\n\t\t\t\t\tfor (let seq = op.startSeq; seq <= op.endSeq; seq += 1) hidden.add(seq);\n\t\t\t\t}\n\t\t\t\tconst raw = event.sourceEventSeqs;\n\t\t\t\tif (Array.isArray(raw)) {\n\t\t\t\t\tfor (const row of raw) {\n\t\t\t\t\t\tif (typeof row === \"number\") hidden.add(row);\n\t\t\t\t\t\telse if (Array.isArray(row) && row.length === 2 && typeof row[0] === \"number\" && typeof row[1] === \"number\" && row[1] >= row[0] && row[1] - row[0] < 100000) {\n\t\t\t\t\t\t\tfor (let seq = row[0]; seq <= row[1]; seq += 1) hidden.add(seq);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tconst cutEnd = op && typeof op.endSeq === \"number\" ? op.endSeq : event.seq;\n\t\t\t\tlet turnStart = null;\n\t\t\t\tlet turnEnd = null;\n\t\t\t\tfor (const row of list) {\n\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\tif (!ev || ev.seq >= event.seq) continue;\n\t\t\t\t\tif (ev.type === \"turn/start\") turnStart = ev.seq;\n\t\t\t\t\tif (ev.type === \"turn/end\" && ev.seq >= cutEnd && turnEnd === null) turnEnd = ev.seq;\n\t\t\t\t}\n\t\t\t\tif (turnStart !== null) {\n\t\t\t\t\tconst last = turnEnd === null ? event.seq : turnEnd;\n\t\t\t\t\tfor (const row of list) {\n\t\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\t\tif (!ev || ev.seq < turnStart || ev.seq > last) continue;\n\t\t\t\t\t\tif (ev.type === \"system/message\") continue;\n\t\t\t\t\t\thidden.add(ev.seq);\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\tif (hidden.size === 0) return list;\n\t\t\treturn list.filter((entry) => {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\treturn !!event && !hidden.has(event.seq);\n\t\t\t});\n\t\t} // [dsh-purge] rewind hides the cut turn\n\t\tvar ConversationNodeAssembler = class {"
-        },
-        {
-          "pattern": "\t\t\treplaceWindow(entries, hasMore) {\n\t\t\t\tthis.contexts.clear();",
-          "replace": "\t\t\treplaceWindow(entries, hasMore) {\n\t\t\t\tentries = rewindVisibleEntries(entries);\n\t\t\t\tthis.contexts.clear();"
-        }
-      ],
-      "digest": "06deccfb754cc7a1ff9a47022558b38edafe4ad8d7e5bb96592c5803cf007c02",
-      "raw": {
-        "id": 56,
-        "name": "REWIND_HIDE_CUT_ONLY",
-        "unavailable": "0.2.2-rc.5 的 client bundle 里已无 rewindVisibleEntries（功能被重构/移除）",
-        "layer": "代码",
-        "layer_en": "Code",
-        "desc": "回退只藏被撤掉的那一轮 / rewind hides only the cut range",
-        "file": [
-          "conversation-client"
-        ],
-        "optional": true,
-        "skipIfMarked": true,
-        "replacements": [
-          {
-            "pattern": "\t\t\t\thidden.add(event.seq);\n\t\t\t\tif (Array.isArray(event.sourceEventSeqs)) {\n\t\t\t\t\tfor (const seq of event.sourceEventSeqs) hidden.add(seq);\n\t\t\t\t}\n",
-            "replace": "\t\t\t\thidden.add(event.seq); // [dsh-purge] rewind hides the cut turn\n\t\t\t\tconst op = event.surfaceOp;\n\t\t\t\tif (op && typeof op.startSeq === \"number\" && typeof op.endSeq === \"number\" && op.endSeq >= op.startSeq && op.endSeq - op.startSeq < 100000) {\n\t\t\t\t\tfor (let seq = op.startSeq; seq <= op.endSeq; seq += 1) hidden.add(seq);\n\t\t\t\t}\n\t\t\t\tconst raw = event.sourceEventSeqs;\n\t\t\t\tif (Array.isArray(raw)) {\n\t\t\t\t\tfor (const row of raw) {\n\t\t\t\t\t\tif (typeof row === \"number\") hidden.add(row);\n\t\t\t\t\t\telse if (Array.isArray(row) && row.length === 2 && typeof row[0] === \"number\" && typeof row[1] === \"number\" && row[1] >= row[0] && row[1] - row[0] < 100000) {\n\t\t\t\t\t\t\tfor (let seq = row[0]; seq <= row[1]; seq += 1) hidden.add(seq);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tconst cutEnd = op && typeof op.endSeq === \"number\" ? op.endSeq : event.seq;\n\t\t\t\tlet turnStart = null;\n\t\t\t\tlet turnEnd = null;\n\t\t\t\tfor (const row of list) {\n\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\tif (!ev || ev.seq >= event.seq) continue;\n\t\t\t\t\tif (ev.type === \"turn/start\") turnStart = ev.seq;\n\t\t\t\t\tif (ev.type === \"turn/end\" && ev.seq >= cutEnd && turnEnd === null) turnEnd = ev.seq;\n\t\t\t\t}\n\t\t\t\tif (turnStart !== null) {\n\t\t\t\t\tconst last = turnEnd === null ? event.seq : turnEnd;\n\t\t\t\t\tfor (const row of list) {\n\t\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\t\tif (!ev || ev.seq < turnStart || ev.seq > last) continue;\n\t\t\t\t\t\tif (ev.type === \"system/message\") continue;\n\t\t\t\t\t\thidden.add(ev.seq);\n\t\t\t\t\t}\n\t\t\t\t}\n"
-          },
-          {
-            "pattern": "\t\tfunction rewindVisibleEntries(entries) {\n\t\t\tconst list = Array.isArray(entries) ? entries : [...entries];\n\t\t\tlet latest = null;\n\t\t\tfor (const entry of list) {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\tif (!isRewindMarker(event)) continue;\n\t\t\t\tif (latest === null || event.seq > latest.seq) latest = event;\n\t\t\t}\n\t\t\tif (latest === null) return list;\n\t\t\tconst hidden = /* @__PURE__ */ new Set();\n\t\t\tif (Array.isArray(latest.sourceEventSeqs)) {\n\t\t\t\tfor (const seq of latest.sourceEventSeqs) hidden.add(seq);\n\t\t\t}\n\t\t\thidden.add(latest.seq);\n\t\t\treturn list.filter((entry) => {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\tif (!event || hidden.has(event.seq)) return false;\n\t\t\t\tif (event.seq > latest.seq) return true;\n\t\t\t\treturn event.type === \"system/message\";\n\t\t\t});\n\t\t}",
-            "replace": "\t\tfunction rewindVisibleEntries(entries) {\n\t\t\tconst list = Array.isArray(entries) ? entries : [...entries];\n\t\t\tconst hidden = /* @__PURE__ */ new Set();\n\t\t\tfor (const entry of list) {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\tif (!isRewindMarker(event)) continue;\n\t\t\t\thidden.add(event.seq);\n\t\t\t\tconst op = event.surfaceOp;\n\t\t\t\tif (op && typeof op.startSeq === \"number\" && typeof op.endSeq === \"number\" && op.endSeq >= op.startSeq && op.endSeq - op.startSeq < 100000) {\n\t\t\t\t\tfor (let seq = op.startSeq; seq <= op.endSeq; seq += 1) hidden.add(seq);\n\t\t\t\t}\n\t\t\t\tconst raw = event.sourceEventSeqs;\n\t\t\t\tif (Array.isArray(raw)) {\n\t\t\t\t\tfor (const row of raw) {\n\t\t\t\t\t\tif (typeof row === \"number\") hidden.add(row);\n\t\t\t\t\t\telse if (Array.isArray(row) && row.length === 2 && typeof row[0] === \"number\" && typeof row[1] === \"number\" && row[1] >= row[0] && row[1] - row[0] < 100000) {\n\t\t\t\t\t\t\tfor (let seq = row[0]; seq <= row[1]; seq += 1) hidden.add(seq);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tconst cutEnd = op && typeof op.endSeq === \"number\" ? op.endSeq : event.seq;\n\t\t\t\tlet turnStart = null;\n\t\t\t\tlet turnEnd = null;\n\t\t\t\tfor (const row of list) {\n\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\tif (!ev || ev.seq >= event.seq) continue;\n\t\t\t\t\tif (ev.type === \"turn/start\") turnStart = ev.seq;\n\t\t\t\t\tif (ev.type === \"turn/end\" && ev.seq >= cutEnd && turnEnd === null) turnEnd = ev.seq;\n\t\t\t\t}\n\t\t\t\tif (turnStart !== null) {\n\t\t\t\t\tconst last = turnEnd === null ? event.seq : turnEnd;\n\t\t\t\t\tfor (const row of list) {\n\t\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\t\tif (!ev || ev.seq < turnStart || ev.seq > last) continue;\n\t\t\t\t\t\tif (ev.type === \"system/message\") continue;\n\t\t\t\t\t\thidden.add(ev.seq);\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\tif (hidden.size === 0) return list;\n\t\t\treturn list.filter((entry) => {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\treturn !!event && !hidden.has(event.seq);\n\t\t\t});\n\t\t} // [dsh-purge] rewind hides the cut turn"
-          },
-          {
-            "pattern": "\t\t/**\n\t\t* Session-owned incremental engine that assembles business Contexts from a\n\t\t* contiguous Event window and materializes registered view snapshots.\n\t\t*/\n\t\tvar ConversationNodeAssembler = class {",
-            "replace": "\t\t/**\n\t\t* Session-owned incremental engine that assembles business Contexts from a\n\t\t* contiguous Event window and materializes registered view snapshots.\n\t\t*/\n\t\tfunction isRewindMarker(event) {\n\t\t\tif (!event || event.type !== \"user/message\") return false;\n\t\t\tconst id = event.data && event.data.id;\n\t\t\tif (typeof id !== \"string\" || id.indexOf(\"rewind-\") !== 0) return false;\n\t\t\tconst op = event.surfaceOp;\n\t\t\treturn !!op && op !== \"append\" && op.op === \"replace\";\n\t\t}\n\t\tfunction rewindVisibleEntries(entries) {\n\t\t\tconst list = Array.isArray(entries) ? entries : [...entries];\n\t\t\tconst hidden = /* @__PURE__ */ new Set();\n\t\t\tfor (const entry of list) {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\tif (!isRewindMarker(event)) continue;\n\t\t\t\thidden.add(event.seq);\n\t\t\t\tconst op = event.surfaceOp;\n\t\t\t\tif (op && typeof op.startSeq === \"number\" && typeof op.endSeq === \"number\" && op.endSeq >= op.startSeq && op.endSeq - op.startSeq < 100000) {\n\t\t\t\t\tfor (let seq = op.startSeq; seq <= op.endSeq; seq += 1) hidden.add(seq);\n\t\t\t\t}\n\t\t\t\tconst raw = event.sourceEventSeqs;\n\t\t\t\tif (Array.isArray(raw)) {\n\t\t\t\t\tfor (const row of raw) {\n\t\t\t\t\t\tif (typeof row === \"number\") hidden.add(row);\n\t\t\t\t\t\telse if (Array.isArray(row) && row.length === 2 && typeof row[0] === \"number\" && typeof row[1] === \"number\" && row[1] >= row[0] && row[1] - row[0] < 100000) {\n\t\t\t\t\t\t\tfor (let seq = row[0]; seq <= row[1]; seq += 1) hidden.add(seq);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tconst cutEnd = op && typeof op.endSeq === \"number\" ? op.endSeq : event.seq;\n\t\t\t\tlet turnStart = null;\n\t\t\t\tlet turnEnd = null;\n\t\t\t\tfor (const row of list) {\n\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\tif (!ev || ev.seq >= event.seq) continue;\n\t\t\t\t\tif (ev.type === \"turn/start\") turnStart = ev.seq;\n\t\t\t\t\tif (ev.type === \"turn/end\" && ev.seq >= cutEnd && turnEnd === null) turnEnd = ev.seq;\n\t\t\t\t}\n\t\t\t\tif (turnStart !== null) {\n\t\t\t\t\tconst last = turnEnd === null ? event.seq : turnEnd;\n\t\t\t\t\tfor (const row of list) {\n\t\t\t\t\t\tconst ev = row && row.event;\n\t\t\t\t\t\tif (!ev || ev.seq < turnStart || ev.seq > last) continue;\n\t\t\t\t\t\tif (ev.type === \"system/message\") continue;\n\t\t\t\t\t\thidden.add(ev.seq);\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\tif (hidden.size === 0) return list;\n\t\t\treturn list.filter((entry) => {\n\t\t\t\tconst event = entry && entry.event;\n\t\t\t\treturn !!event && !hidden.has(event.seq);\n\t\t\t});\n\t\t} // [dsh-purge] rewind hides the cut turn\n\t\tvar ConversationNodeAssembler = class {"
-          },
-          {
-            "pattern": "\t\t\treplaceWindow(entries, hasMore) {\n\t\t\t\tthis.contexts.clear();",
-            "replace": "\t\t\treplaceWindow(entries, hasMore) {\n\t\t\t\tentries = rewindVisibleEntries(entries);\n\t\t\t\tthis.contexts.clear();"
-          }
-        ],
-        "markers": [
-          "[dsh-purge] rewind hides the cut turn"
-        ]
-      }
-    },
-    {
-      "id": 77,
-      "name": "REWIND_DROP_SENT_ON_APPEND",
-      "layer": "代码",
-      "layer_en": "Code",
-      "desc": "回退标记到达时立刻从当前对话拿掉已发送的消息 / drop sent messages when the rewind marker appends",
-      "file": [
-        "conversation-client"
-      ],
-      "rel": null,
-      "optional": true,
-      "surfaces": null,
-      "strictFiles": null,
-      "softSettle": null,
-      "forbid": null,
-      "patterns": null,
-      "skipIfMarked": true,
-      "markersAny": null,
-      "marker": null,
-      "markers": [
-        "[dsh-purge] rewind drops sent messages in this conversation"
-      ],
-      "replacements": [
-        {
-          "pattern": "\t\t\tappend(record) {\n\t\t\t\tconst event = record.event;\n\t\t\t\tif (this.inputs.has(event.seq)) return \"none\";\n\t\t\t\tthis.revised.clear();\n\t\t\t\tthis.inputs.set(event.seq, record);\n",
-          "replace": "\t\t\tappend(record) {\n\t\t\t\tconst event = record.event;\n\t\t\t\tif (this.inputs.has(event.seq)) return \"none\";\n\t\t\t\tif (isRewindMarker(event)) {\n\t\t\t\t\tconst entries = [...this.inputs.values(), record];\n\t\t\t\t\treturn this.replaceWindow(entries, this.hasMore); // [dsh-purge] rewind drops sent messages in this conversation\n\t\t\t\t}\n\t\t\t\tthis.revised.clear();\n\t\t\t\tthis.inputs.set(event.seq, record);\n"
-        }
-      ],
-      "digest": "c7f1f10e1dbdb190e98ee85f8d28facb7138f826d790f3c8a75d460a84d949f8",
-      "raw": {
-        "id": 77,
-        "name": "REWIND_DROP_SENT_ON_APPEND",
-        "unavailable": "0.2.2-rc.5 的 client bundle 里已无 rewind 标记实现",
-        "layer": "代码",
-        "layer_en": "Code",
-        "desc": "回退标记到达时立刻从当前对话拿掉已发送的消息 / drop sent messages when the rewind marker appends",
-        "file": [
-          "conversation-client"
-        ],
-        "optional": true,
-        "skipIfMarked": true,
-        "replacements": [
-          {
-            "pattern": "\t\t\tappend(record) {\n\t\t\t\tconst event = record.event;\n\t\t\t\tif (this.inputs.has(event.seq)) return \"none\";\n\t\t\t\tthis.revised.clear();\n\t\t\t\tthis.inputs.set(event.seq, record);\n",
-            "replace": "\t\t\tappend(record) {\n\t\t\t\tconst event = record.event;\n\t\t\t\tif (this.inputs.has(event.seq)) return \"none\";\n\t\t\t\tif (isRewindMarker(event)) {\n\t\t\t\t\tconst entries = [...this.inputs.values(), record];\n\t\t\t\t\treturn this.replaceWindow(entries, this.hasMore); // [dsh-purge] rewind drops sent messages in this conversation\n\t\t\t\t}\n\t\t\t\tthis.revised.clear();\n\t\t\t\tthis.inputs.set(event.seq, record);\n"
-          }
-        ],
-        "markers": [
-          "[dsh-purge] rewind drops sent messages in this conversation"
         ]
       }
     },
