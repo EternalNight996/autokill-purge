@@ -190,6 +190,29 @@ try {
       log('factoryRestore failed: ' + (e && e.message));
       progress('restore-files', 65, '还原失败：' + (e && e.message));
     }
+    // factoryRestore 只认 asar 里有的文件；profile 里被补丁改过的第三方包（hooks/liangshen）按 .bak 还原
+    progress('restore-profile', 70, '还原 profile 里被改过的包');
+    try {
+      const rb = await web.restoreProfileBackups();
+      progress('restore-profile', 72, '已还原 ' + ((rb && rb.restored && rb.restored.length) || 0) + ' 个 profile 文件');
+    } catch (e) {
+      log('restoreProfileBackups failed: ' + (e && e.message));
+    }
+    // 本控制台为了让补丁有目标而装的包（hooks / liangshen）：卸载时一并移除
+    try {
+      const rmPkgs = await web.removeProfilePackages(web.INSTALLED_FOR_PATCHES || []);
+      const gone = (rmPkgs || []).filter((x) => x.removed).length;
+      if (gone) progress('restore-profile', 74, '已移除为补丁安装的 ' + gone + ' 个包');
+    } catch (e) {
+      log('removeProfilePackages failed: ' + (e && e.message));
+    }
+    // 本控制台建的用户预设（再兜一次：服务端那步可能因为宿主占用没删掉）
+    try {
+      const rp = await web.removeOwnPresets();
+      if (rp && rp.length) progress('restore-profile', 73, '已删自建预设 ' + rp.length + ' 个');
+    } catch (e) {
+      log('removeOwnPresets failed: ' + (e && e.message));
+    }
     progress('clean-leftovers', 75, '清理解包残留 / 开机自启');
     let cleaned = null;
     try {

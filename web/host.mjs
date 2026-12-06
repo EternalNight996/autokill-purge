@@ -1260,6 +1260,88 @@ export async function cleanPurgeLeftovers({ keepExtractedApp = false } = {}) {
   };
 }
 
+/**
+ * 卸载收尾 ②：把 profile / 用户目录里被补丁改过的文件按 .dshpurge.bak 还原。
+ * factoryRestore 只还原「asar 里有的文件」，profile 里的第三方包（hooks / liangshen 等）
+ * 它管不到 —— 那部分补丁（如 #30/#31/#64/#65）卸载后会留在盘上。
+ */
+export async function restoreProfileBackups({ dry = false } = {}) {
+  const out = { dry: !!dry, restored: [], skipped: [] };
+  let files = [];
+  try { const h = await hostFiles(); files = h.files || []; } catch { files = []; }
+  for (const f of files) {
+    const p = f && f.path;
+    if (!p) continue;
+    const bak = p + '.dshpurge.bak';
+    if (!existsSync(bak)) continue;
+    const insideApp = APP_DIR && p.toLowerCase().startsWith(String(APP_DIR).toLowerCase());
+    if (insideApp) { out.skipped.push({ path: p, why: 'factory_restore_handles_app' }); continue; }
+    if (dry) { out.restored.push({ path: p, dry: true }); continue; }
+    try {
+      await copyFile(bak, p);
+      await rm(bak, { force: true });
+      out.restored.push({ path: p });
+    } catch (e) {
+      out.skipped.push({ path: p, why: String((e && e.message) || e) });
+    }
+  }
+  return out;
+}
+
+/** 本控制台为了“让补丁有目标”而装进 profile 的包：卸载时连依赖声明一起移除 */
+export const INSTALLED_FOR_PATCHES = [
+  '@deepseek-ai/dsh-hooks-claude-code',
+  '@deepseek-ai/dsh-hooks-codex',
+  '@linxin666/dsh-liangshen',
+];
+
+export async function removeProfilePackages(names, { dry = false } = {}) {
+  const list = (Array.isArray(names) ? names : []).filter(Boolean);
+  const prof = join(dshHome(), 'profiles', 'desktop');
+  const pkgPath = join(prof, 'package.json');
+  const out = [];
+  let pkg = null;
+  try { pkg = JSON.parse(await readFile(pkgPath, 'utf8')); } catch { pkg = null; }
+  let pkgChanged = false;
+  for (const name of list) {
+    const dir = join(prof, 'node_modules', ...name.split('/'));
+    const present = existsSync(dir);
+    if (!dry && present) { try { await rm(dir, { recursive: true, force: true }); } catch { /* 被占用就留着，报在结果里 */ } }
+    if (pkg) {
+      for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+        if (pkg[k] && Object.prototype.hasOwnProperty.call(pkg[k], name)) { delete pkg[k][name]; pkgChanged = true; }
+      }
+    }
+    out.push({ name, removed: dry ? false : !existsSync(dir), dry: !!dry });
+  }
+  if (!dry && pkgChanged && pkg) { try { await writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8'); } catch { /* ignore */ } }
+  return out;
+}
+
+/**
+ * 卸载收尾 ③：删掉「本控制台建的」用户预设。
+ * 只认带 .autokill-purge.json 标记的目录，绝不碰用户自己的预设。
+ */
+export async function removeOwnPresets({ dry = false } = {}) {
+  const dir = join(dshHome(), '.agent-presets');
+  const out = [];
+  let ents = [];
+  try { ents = await readdir(dir, { withFileTypes: true }); } catch { ents = []; }
+  for (const ent of ents) {
+    if (!ent.isDirectory()) continue;
+    const root = join(dir, ent.name);
+    if (!existsSync(join(root, '.autokill-purge.json'))) continue;
+    if (dry) { out.push({ name: ent.name, removed: false, dry: true }); continue; }
+    try {
+      await rm(root, { recursive: true, force: true });
+      out.push({ name: ent.name, removed: !existsSync(root) });
+    } catch (e) {
+      out.push({ name: ent.name, removed: false, error: String((e && e.message) || e) });
+    }
+  }
+  return out;
+}
+
 // ---- 补丁中文名（原版只有英文常量名，界面上要中英并列） ----------------------
 const PATCH_ZH = {
   WORKSPACE_CONTEXT_INTRO: '工作区上下文开场白',

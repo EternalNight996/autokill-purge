@@ -23,7 +23,7 @@ import { run as instructionRun } from './ops/instruction-inject.mjs';
 import { injectSummary, setComputeDelegate } from './summary.mjs';
 import { Worker } from 'node:worker_threads';
 import { resolveMemRoot } from '../lib/mem-runtime.mjs';
-import { sealedQuick, extractedAppPresent } from './host.mjs';
+import { sealedQuick, extractedAppPresent, removeOwnPresets, restoreProfileBackups } from './host.mjs';
 import { detectLiveModels } from './models-live.mjs';
 import { kbStats, searchPoc, readPoc, searchNotes, readNote, recentPoc } from './kb.mjs';
 import { listIntelReports, readIntelReport, runIntelSweep } from './intel.mjs';
@@ -2673,6 +2673,16 @@ async function handleApi(req, res, url, state) {
         else steps.push({ id: 'preset', ok: true, removed: false });
       } else steps.push({ id: 'preset', ok: true, removed: false, note: '无预设' });
     } catch (e) { steps.push({ id: 'preset', ok: false, error: publicError(e) }); }
+    // 6.5) 本控制台建的用户预设（只删带 .autokill-purge.json 标记的，不碰用户自己的）
+    try {
+      const rp = await removeOwnPresets();
+      steps.push({ id: 'own-presets', ok: true, removed: rp, note: rp.length ? '已删 ' + rp.length + ' 个本控制台建的预设' : '没有自建预设' });
+    } catch (e) { steps.push({ id: 'own-presets', ok: false, error: publicError(e) }); }
+    // 6.6) 撤销记忆宿主登记（mek key 立即失效；该空间里的卡保留）
+    try {
+      const rr = await memFetch(state, '/agents?name=autokill-purge', { method: 'DELETE', headers: { origin: DEPLOY.uiBase } });
+      steps.push({ id: 'mem-agent', ok: !!rr.ok, status: rr.status, note: rr.ok ? '已撤销记忆宿主 autokill-purge（key 作废，空间数据保留）' : '未撤销（记忆服务不可达或缺少业主身份）' });
+    } catch (e) { steps.push({ id: 'mem-agent', ok: false, error: publicError(e) }); }
     // 7) 重活交给独立 runner：结束宿主 → 放回 asar → 按原件还原 → 清解包残留 → 重新拉起。
     //    派发完立刻回执，前端据 /api/host/progress 显示进度条，而不是干等或看到断线。
     try {
