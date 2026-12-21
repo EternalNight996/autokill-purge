@@ -17,6 +17,7 @@ const ok = (cond, name) => { if (!cond) { fail++; console.log("FAIL  " + name); 
 w(path.join(ROOT, "DeepSeek Harness.exe"), "x");
 w(path.join(RES, "app.asar"), "fake-asar");
 w(path.join(APP, "dsh", "node_modules", "@deepseek-ai", "dsh-base", "lib", "index.js"), "// base");
+w(path.join(APP, "dsh", "node_modules", "@deepseek-ai", "dsh-agent-instructions", "lib", "index.js"), "// base");
 w(path.join(RES, "app.dshpurge-prev", "package.json"), "{}");
 w(path.join(RES, "app.dshpurge-prev-1796513218919", "package.json"), "{}");
 w(path.join(HOME, "autokill-purge", "runtime", "x.txt"), "x");
@@ -30,8 +31,12 @@ const hookDir = path.join(PROF, "node_modules", "@deepseek-ai", "dsh-hooks-codex
 w(path.join(hookDir, "index.js"), "// PATCHED");
 w(path.join(hookDir, "index.js.dshpurge.bak"), "// ORIGINAL");
 
+// 三个入口都要指向夹具：宿主 platform 读 DSH_DESKTOP_ROOT，内化引擎读 DSH_DESKTOP_INSTALL / DSH_SURFACE。
+// 否则引擎会把演练当成 Web 表面、枚举不到假桌面基座，恢复扫描就是空的。
 process.env.DSH_HOME = HOME;
 process.env.DSH_DESKTOP_ROOT = ROOT;
+process.env.DSH_DESKTOP_INSTALL = ROOT;
+process.env.DSH_SURFACE = "desktop";
 const host = await import(new URL("../web/host.mjs", import.meta.url).href);
 
 const pr = await host.removePluginFromProfile();

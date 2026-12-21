@@ -37,6 +37,7 @@
     "scripts/lifecycle.mjs",
     "scripts/patch-mengbot-wrap.mjs",
     "scripts/check-pack.mjs",
+    "scripts/prune-plugin-tgz.mjs",
     "docs/*.md",
     "docs/shots-ux2/hero-breach-1280.png",
     "web/persona-presets.json",
